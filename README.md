@@ -7,9 +7,9 @@
 <img src="docs/images/gui-check.png" width="49%" alt="检查参数：显示 profile 与 WinDivert 过滤器">
 </p>
 
-<p><img src="docs/images/gui-update.png" width="300" alt="点“更新”后的提示"></p>
+<p><img src="docs/images/gui-update.png" width="420" alt="点“更新”发现新版本后的提示"></p>
 
-<sub>以上截图摄于 Windows 11 Pro 25H2 虚拟机（0.3.0）。</sub>
+<sub>以上截图摄于 Windows 11 Pro 25H2 虚拟机（0.3.x）。</sub>
 
 Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程序只在本机用 WinDivert 截获自己发出的少量关键报文（TCP 握手、TLS ClientHello、HTTP 请求、QUIC Initial），按策略切分、乱序或插入伪造报文后再发出，让中间的 DPI 设备识别失败。流量仍然直连目标服务器。
 
