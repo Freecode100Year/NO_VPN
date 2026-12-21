@@ -1,0 +1,19 @@
+[package]
+name = "novpn-cli"
+description = "NO_VPN command line (winws2 compatible options)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "no_vpn"
+path = "src/main.rs"
+
+[dependencies]
+novpn-core.workspace = true
+novpn-win.workspace = true
+
+[build-dependencies]
+embed-manifest = "1.5"

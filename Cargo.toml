@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/novpn-core", "crates/novpn-win", "crates/novpn-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+authors = ["NO_VPN contributors"]
+
+[workspace.dependencies]
+novpn-core = { path = "crates/novpn-core" }
+novpn-win = { path = "crates/novpn-win" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

@@ -1,0 +1,12 @@
+[package]
+name = "novpn-core"
+description = "Pure packet computation for NO_VPN: parsing, strategies, replay. No I/O, no Win32."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[dev-dependencies]

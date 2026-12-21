@@ -1,0 +1,11 @@
+[package]
+name = "novpn-win"
+description = "WinDivert capture/injection layer for NO_VPN (WinDivert.dll is loaded at run time, never linked)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+novpn-core.workspace = true
