@@ -18,7 +18,7 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 - 项目地址：<https://github.com/Freecode100Year/NO_VPN>
 - 下载：<https://github.com/Freecode100Year/NO_VPN/releases>（每次更新的内容见文末的[更新记录](#更新记录)）
 
-> **状态**：0.3.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+> **状态**：0.3.1，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
 
 ## 下载与准备
 
@@ -185,6 +185,12 @@ NO_VPN 以 [MIT](LICENSE) 许可发布。
 ## 更新记录
 
 新版本在上。每次发布都会在这里写明更新内容。
+
+### 0.3.1（2026-12-21）
+
+- 修复：带 UTF-8 BOM 的配置文件（例如用记事本保存的）第一行参数无法识别。
+- 更新对话框同时注明「是 / Yes」「否 / No」「取消 / Cancel」，英文版 Windows 上也能看懂。
+- 已实测“更新”按钮的完整流程：发现新版本、下载并校验、替换文件、重启服务、重新打开界面，用户的配置和 hostlist 保持不变。
 
 ### 0.3.0（2026-12-21）
 

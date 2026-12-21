@@ -146,6 +146,8 @@ fn service_name(v: Option<&str>) -> Result<String, String> {
 /// Split a config file into arguments: whitespace separated, "double" or 'single'
 /// quotes group, lines starting with # are comments.
 pub fn split_config(text: &str) -> Result<Vec<String>, String> {
+    // 记事本等编辑器保存的 UTF-8 文件可能带 BOM
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = Vec::new();
     for line in text.lines() {
         let t = line.trim_start();
@@ -611,6 +613,11 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_with_bom() {
+        assert_eq!(split_config("\u{feff}--wf-tcp-out=443\n--new").unwrap(), ["--wf-tcp-out=443", "--new"]);
+    }
 
     fn a(s: &str) -> Vec<String> {
         split_config(s).unwrap()

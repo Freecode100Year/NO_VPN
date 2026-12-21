@@ -702,7 +702,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             show(hwnd, p);
             if let Some(rel) = with_app(|a| a.ask_update.take()).flatten() {
                 let q = format!(
-                    "发现新版本 {}（当前 {CURRENT}）。\n\n“是”：下载并自动更新。会先停止界面里正在运行的实例，替换程序文件，重启已安装的服务，然后重新打开界面。\n“否”：打开发布页查看更新内容。\n“取消”：暂不更新。",
+                    "发现新版本 {}（当前 {CURRENT}）。\n\n「是 / Yes」：下载并自动更新。会先停止界面里正在运行的实例，替换程序文件，重启已安装的服务，然后重新打开界面。\n「否 / No」：打开发布页查看更新内容。\n「取消 / Cancel」：暂不更新。",
                     rel.tag
                 );
                 match message_box(hwnd, &q, MB_YESNOCANCEL | MB_ICONQUESTION) {
