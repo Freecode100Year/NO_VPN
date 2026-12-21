@@ -4,7 +4,7 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 
 参数与 zapret2 的 `winws2` 兼容：常见的 `--wf-*`、`--filter-*`、`--hostlist*`、`--payload`、`--in-range/--out-range`、`--lua-desync=动作:参数` 写法可以直接沿用。区别是 NO_VPN 不运行 Lua，zapret-antidpi.lua 中常用的动作都已用 Rust 内置实现。
 
-> **状态**：0.1.0，开发早期。核心逻辑有单元测试和离线回放测试覆盖，Windows 版本可以交叉编译，但**尚未在真实 Windows 机器上验证过**。欢迎在 Windows 10/11 x64 上试用并反馈。
+> **状态**：0.1.0，开发早期。核心逻辑有单元测试和离线回放覆盖，并已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
 
 ## 准备
 
@@ -88,6 +88,7 @@ no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
 | 错误码 577（签名校验失败） | 安装最新 Windows 更新，重新下载 WinDivert |
 | 错误码 1753 | 启动“Base Filtering Engine”服务：`sc start bfe` |
 | 同时开着 VPN 或代理 | 经过 VPN 隧道的流量对外是加密的，NO_VPN 不起作用，也没有必要 |
+| 开启后所有网站都打不开 | 本机或网关上有终结 TCP 的代理/TUN 软件时，依赖 TTL 的伪造包会被当成真实数据。请改用 `badsum`、`ip_ttl=1` 或 `ip_autottl` |
 
 ## 离线验证（任何系统）
 
