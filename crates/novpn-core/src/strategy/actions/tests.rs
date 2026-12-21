@@ -249,9 +249,9 @@ fn http_tampering() {
 #[test]
 fn unknown_and_unsupported_actions() {
     let blobs = BlobStore::default();
-    assert!(parse_desync("nope", &blobs).unwrap_err().contains("unknown action"));
-    assert!(parse_desync("luaexec:code=x", &blobs).unwrap_err().contains("not implemented"));
-    assert!(parse_desync("multisplit:poss=1", &blobs).unwrap_err().contains("unknown argument"));
+    assert!(parse_desync("nope", &blobs).unwrap_err().contains("未知的动作"));
+    assert!(parse_desync("luaexec:code=x", &blobs).unwrap_err().contains("没有实现动作"));
+    assert!(parse_desync("multisplit:poss=1", &blobs).unwrap_err().contains("未知的参数"));
     assert!(parse_desync("fakedsplit:pos=1,2", &blobs).is_err());
 }
 

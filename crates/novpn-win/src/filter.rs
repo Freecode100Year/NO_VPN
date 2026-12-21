@@ -144,13 +144,13 @@ pub fn make_ipf(list: &str) -> Result<String, String> {
             "*" => parts.push("ip or ipv6".to_string()),
             "-" => {}
             _ => {
-                let p: u8 = item.parse().map_err(|_| format!("bad ip protocol filter '{item}'"))?;
+                let p: u8 = item.parse().map_err(|_| format!("无效的 IP 协议过滤 '{item}'"))?;
                 parts.push(format!("ip.Protocol=={p} or ipv6.NextHdr=={p}"));
             }
         }
     }
     if parts.is_empty() {
-        return Err(format!("ip protocol filter '{list}' selects nothing"));
+        return Err(format!("IP 协议过滤 '{list}' 不匹配任何协议"));
     }
     Ok(format!("({})", parts.join(" or ")))
 }
@@ -174,7 +174,7 @@ impl WfOpts {
     }
 
     pub fn parse_iface(s: &str) -> Result<(u32, u32), String> {
-        let bad = || format!("bad --wf-iface '{s}' (expected IfIdx[.SubIfIdx])");
+        let bad = || format!("无效的 --wf-iface '{s}'（应为 网卡索引[.子索引]）");
         let (a, b) = s.split_once('.').unwrap_or((s, "0"));
         Ok((a.parse().map_err(|_| bad())?, b.parse().map_err(|_| bad())?))
     }

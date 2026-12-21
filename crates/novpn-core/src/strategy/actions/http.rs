@@ -52,7 +52,7 @@ impl HostCase {
         a.check_known("http_hostcase", &[DIR, &["spell"]])?;
         let spell = a.get("spell").unwrap_or("host").as_bytes().to_vec();
         if spell.len() != 4 {
-            return Err("http_hostcase: spell must be exactly 4 characters".into());
+            return Err("http_hostcase：spell 必须正好 4 个字符".into());
         }
         Ok(HostCase { dir: Dir::parse(a, Dir::Out)?, spell })
     }

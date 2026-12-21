@@ -20,6 +20,15 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// 日志里显示的中文名称。
+    pub fn zh(self) -> &'static str {
+        match self {
+            Verdict::Pass => "放行原包",
+            Verdict::Modify => "修改原包",
+            Verdict::Drop => "丢弃原包（已用生成的报文代替）",
+        }
+    }
+
     pub fn merge(self, other: Verdict) -> Verdict {
         self.max(other)
     }

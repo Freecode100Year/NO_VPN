@@ -167,7 +167,7 @@ pub fn replay(engine: &mut Engine, pkts: &[PcapPacket], dir: &Direction, mut sin
         let o = engine.process(&p.data, Meta { outbound, now_ms: now, ifidx: 1, subifidx: 0 });
         o.log.iter().for_each(|l| log(l));
         for e in &o.events {
-            log(&format!("event: {e:?}"));
+            log(&format!("事件：{e:?}"));
         }
         if o.out.is_empty() {
             st.swallowed += 1;

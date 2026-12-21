@@ -72,7 +72,7 @@ impl Common {
 fn pos_arg(a: &Args, def: &str) -> Result<Vec<PosMarker>, String> {
     let v = PosMarker::parse_list(a.get("pos").unwrap_or(def))?;
     if v.is_empty() {
-        return Err("pos: empty marker list".into());
+        return Err("pos：位置标记列表为空".into());
     }
     Ok(v)
 }
@@ -143,7 +143,7 @@ impl MultiSplit {
                     part = p;
                 }
             }
-            d.dlog(|| format!("multisplit: part {} {}-{} len={} seqovl={}", i + 1, start, end - 1, part.len(), ovl));
+            d.dlog(|| format!("multisplit：第 {} 段 {}-{}，长度 {}，seqovl={}", i + 1, start, end - 1, part.len(), ovl));
             if !send_payload_segmented(d, &part, start as i64 - ovl as i64, &self.c.opts) {
                 return false;
             }
@@ -156,7 +156,7 @@ impl MultiSplit {
             SeqOvl::Marker(m) => {
                 let r = markers::resolve(data, d.l7payload, &m);
                 if r.is_none() {
-                    d.dlog(|| "multidisorder: seqovl cancelled, marker not resolved".into());
+                    d.dlog(|| "multidisorder：无法定位标记，取消 seqovl".into());
                 }
                 r
             }
@@ -170,7 +170,7 @@ impl MultiSplit {
             if i == 1 {
                 if let Some(s) = seqovl.filter(|&s| s > 0) {
                     if s >= pos[0] {
-                        d.dlog(|| format!("multidisorder: seqovl cancelled, {s} is not less than the first split pos {}", pos[0]));
+                        d.dlog(|| format!("multidisorder：{s} 不小于第一个切分位置 {}，取消 seqovl", pos[0]));
                     } else {
                         ovl = s;
                         let mut p = self.c.seqovl_prefix(s);
@@ -179,7 +179,7 @@ impl MultiSplit {
                     }
                 }
             }
-            d.dlog(|| format!("multidisorder: part {} {}-{} len={} seqovl={}", i + 1, start, end - 1, part.len(), ovl));
+            d.dlog(|| format!("multidisorder：第 {} 段 {}-{}，长度 {}，seqovl={}", i + 1, start, end - 1, part.len(), ovl));
             if !send_payload_segmented(d, &part, start as i64 - ovl as i64, &self.c.opts) {
                 return false;
             }
@@ -198,7 +198,7 @@ impl DesyncAction for MultiSplit {
             let mut pos = markers::resolve_multi(&data, d.l7payload, &self.pos);
             pos.retain(|&p| p != 0);
             if pos.is_empty() {
-                d.dlog(|| format!("{}: no valid split positions", self.name()));
+                d.dlog(|| format!("{}：没有有效的切分位置", self.name()));
             } else {
                 let ok = if self.disorder { self.send_disorder(d, &data, &pos) } else { self.send_split(d, &data, &pos) };
                 if !ok {
@@ -208,7 +208,7 @@ impl DesyncAction for MultiSplit {
                 return self.c.drop_verdict();
             }
         } else {
-            d.dlog(|| format!("{}: not acting on further replay pieces", self.name()));
+            d.dlog(|| format!("{}：重组后的其余分段不再处理", self.name()));
         }
         self.c.rest(d)
     }
@@ -231,7 +231,7 @@ impl FakedSplit {
         a.check_known(name, &[DIR, PAYLOAD, FOOLING, IPID, IPFRAG, RECONSTRUCT, RAWSEND, SPLIT_ARGS, &["pattern", "nofake1", "nofake2", "nofake3", "nofake4"]])?;
         let pos = pos_arg(a, "2")?;
         if pos.len() != 1 {
-            return Err(format!("{name}: pos must be a single marker"));
+            return Err(format!("{name}：pos 只能是一个位置标记"));
         }
         let fake_pattern = match blob_arg(a, "pattern", blobs)? {
             Some(Some(p)) if !p.is_empty() => p,
@@ -279,14 +279,14 @@ impl FakedSplit {
             let mut ovl = 0;
             if let SeqOvl::Marker(m) = self.seqovl {
                 match markers::resolve(data, d.l7payload, &m) {
-                    Some(s) if s >= p => d.dlog(|| format!("fakeddisorder: seqovl cancelled, {s} is not less than the split pos {p}")),
+                    Some(s) if s >= p => d.dlog(|| format!("fakeddisorder：{s} 不小于切分位置 {p}，取消 seqovl")),
                     Some(s) => {
                         ovl = s;
                         let mut x = self.c.seqovl_prefix(s);
                         x.extend_from_slice(&part2);
                         part2 = x;
                     }
-                    None => d.dlog(|| "fakeddisorder: seqovl cancelled, marker not resolved".into()),
+                    None => d.dlog(|| "fakeddisorder：无法定位标记，取消 seqovl".into()),
                 }
             }
             let steps: [(bool, &[u8], i64, &SendOpts); 6] = [
@@ -315,8 +315,8 @@ impl DesyncAction for FakedSplit {
         let Some(data) = self.c.begin(d) else { return Verdict::Pass };
         if d.replay_first() {
             match markers::resolve(&data, d.l7payload, &self.pos) {
-                None => d.dlog(|| format!("{}: cannot resolve pos", self.name())),
-                Some(0) => d.dlog(|| format!("{}: split pos resolved to 0, cannot split", self.name())),
+                None => d.dlog(|| format!("{}：无法定位 pos", self.name())),
+                Some(0) => d.dlog(|| format!("{}：切分位置为 0，无法切分", self.name())),
                 Some(p) => {
                     if !self.run(d, &data, p) {
                         return Verdict::Pass;
@@ -326,7 +326,7 @@ impl DesyncAction for FakedSplit {
                 }
             }
         } else {
-            d.dlog(|| format!("{}: not acting on further replay pieces", self.name()));
+            d.dlog(|| format!("{}：重组后的其余分段不再处理", self.name()));
         }
         self.c.rest(d)
     }
@@ -449,10 +449,10 @@ impl DesyncAction for HostFakeSplit {
                     d.replay_drop_set();
                     return self.c.drop_verdict();
                 }
-                _ => d.dlog(|| "hostfakesplit: host range not found".into()),
+                _ => d.dlog(|| "hostfakesplit：找不到主机名所在区间".into()),
             }
         } else {
-            d.dlog(|| "hostfakesplit: not acting on further replay pieces".into());
+            d.dlog(|| "hostfakesplit：重组后的其余分段不再处理".into());
         }
         self.c.rest(d)
     }
@@ -469,9 +469,9 @@ pub struct TcpSeg {
 impl TcpSeg {
     pub fn new(a: &Args, blobs: &BlobStore) -> Result<TcpSeg, String> {
         a.check_known("tcpseg", &[DIR, PAYLOAD, FOOLING, IPID, IPFRAG, RECONSTRUCT, RAWSEND, &["pos", "seqovl", "seqovl_pattern", "blob", "optional"]])?;
-        let p = PosMarker::parse_list(a.get("pos").ok_or("tcpseg: no pos specified")?)?;
+        let p = PosMarker::parse_list(a.get("pos").ok_or("tcpseg：没有指定 pos")?)?;
         if p.len() != 2 {
-            return Err("tcpseg: pos requires exactly 2 markers".into());
+            return Err("tcpseg：pos 必须正好是 2 个位置标记".into());
         }
         Ok(TcpSeg { c: Common::new(a, blobs)?, pos: [p[0], p[1]], seqovl: seqovl_num(a, blobs)? })
     }
@@ -494,10 +494,10 @@ impl DesyncAction for TcpSeg {
                         x.extend_from_slice(&part);
                         part = x;
                     }
-                    d.dlog(|| format!("tcpseg: sending {a}-{b} len={} seqovl={ovl}", part.len()));
+                    d.dlog(|| format!("tcpseg：发送 {a}-{b}，长度 {}，seqovl={ovl}", part.len()));
                     send_payload_segmented(d, &part, a as i64 - ovl as i64, &self.c.opts);
                 }
-                None => d.dlog(|| "tcpseg: range cannot be resolved".into()),
+                None => d.dlog(|| "tcpseg：无法定位区间".into()),
             }
         }
         Verdict::Pass

@@ -22,11 +22,11 @@ pub struct Fake {
 impl Fake {
     pub fn new(a: &Args, blobs: &BlobStore) -> Result<Fake, String> {
         a.check_known("fake", &[DIR, PAYLOAD, FOOLING, IPID, IPFRAG, RECONSTRUCT, RAWSEND, &["blob", "optional", "tls_mod"]])?;
-        let blob = blob_arg(a, "blob", blobs)?.ok_or("fake: 'blob' argument required")?;
+        let blob = blob_arg(a, "blob", blobs)?.ok_or("fake：必须指定 blob 参数")?;
         let tls_mod = a.get("tls_mod").map(TlsMod::parse).transpose()?;
         if let (Some(m), Some(b)) = (&tls_mod, &blob) {
             if !m.is_empty() && !tls::is_client_hello(b, false) {
-                return Err("fake: tls_mod requires the blob to be a valid TLS ClientHello".into());
+                return Err("fake：使用 tls_mod 时，blob 必须是有效的 TLS ClientHello".into());
             }
         }
         Ok(Fake { dir: Dir::parse(a, Dir::Out)?, payload: payload_arg(a, PayloadSet::KNOWN)?, blob, tls_mod, opts: SendOpts::parse(a, blobs)? })
@@ -48,14 +48,14 @@ impl DesyncAction for Fake {
                     if let Some(real) = real {
                         match tls::apply_mod(m, &fake, Some(&real), d.rng) {
                             Ok(t) => fake = t,
-                            Err(e) => d.dlog(|| format!("fake: tls_mod failed: {e}")),
+                            Err(e) => d.dlog(|| format!("fake：tls_mod 失败：{e}")),
                         }
                     }
                 }
-                d.dlog(|| format!("fake: sending {} bytes", fake.len()));
+                d.dlog(|| format!("fake：发送 {} 字节的伪造数据", fake.len()));
                 send_payload_segmented(d, &fake, 0, &self.opts);
             } else {
-                d.dlog(|| "fake: not acting on further replay pieces".into());
+                d.dlog(|| "fake：重组后的其余分段不再处理".into());
             }
         }
         Verdict::Pass
@@ -100,7 +100,7 @@ impl DesyncAction for SynData {
         if let Some(m) = self.tls_mod.as_ref().filter(|m| !m.is_empty()) {
             match tls::apply_mod(m, &p.payload, None, d.rng) {
                 Ok(x) => p.payload = x,
-                Err(e) => d.dlog(|| format!("syndata: tls_mod failed: {e}")),
+                Err(e) => d.dlog(|| format!("syndata：tls_mod 失败：{e}")),
             }
         }
         if send_ipfrag(d, &p, &self.opts) { Verdict::Drop } else { Verdict::Pass }

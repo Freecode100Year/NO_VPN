@@ -237,7 +237,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     set_status(SERVICE_RUNNING, NO_ERROR, 0);
     let r = match body {
         Some(b) => b(&SERVICE_QUIT),
-        None => Err("internal: no service body".into()),
+        None => Err("内部错误：没有服务主体".into()),
     };
     let failed = r.is_err();
     *RESULT.lock().unwrap() = Some(r);

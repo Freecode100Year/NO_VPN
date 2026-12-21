@@ -1,5 +1,16 @@
 # NO_VPN
 
+![NO_VPN 图形界面：运行中，下方是详细日志，底部是项目地址与更新按钮](docs/images/gui-running.png)
+
+<p>
+<img src="docs/images/gui-service.png" width="49%" alt="安装为服务后的界面">
+<img src="docs/images/gui-check.png" width="49%" alt="检查参数：显示 profile 与 WinDivert 过滤器">
+</p>
+
+<p><img src="docs/images/gui-update.png" width="300" alt="点“更新”后的提示"></p>
+
+<sub>以上截图摄于 Windows 11 Pro 25H2 虚拟机（0.3.0）。</sub>
+
 Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程序只在本机用 WinDivert 截获自己发出的少量关键报文（TCP 握手、TLS ClientHello、HTTP 请求、QUIC Initial），按策略切分、乱序或插入伪造报文后再发出，让中间的 DPI 设备识别失败。流量仍然直连目标服务器。
 
 参数与 zapret2 的 `winws2` 兼容：常见的 `--wf-*`、`--filter-*`、`--hostlist*`、`--payload`、`--in-range/--out-range`、`--lua-desync=动作:参数` 写法可以直接沿用。区别是 NO_VPN 不运行 Lua，zapret-antidpi.lua 中常用的动作都已用 Rust 内置实现。
@@ -7,7 +18,7 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 - 项目地址：<https://github.com/Freecode100Year/NO_VPN>
 - 下载：<https://github.com/Freecode100Year/NO_VPN/releases>（每次更新的内容见文末的[更新记录](#更新记录)）
 
-> **状态**：0.3.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+> **状态**：0.3.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
 
 ## 下载与准备
 
@@ -180,7 +191,10 @@ NO_VPN 以 [MIT](LICENSE) 许可发布。
 - 图形界面底部新增项目地址（可点击打开）、当前版本号和“更新”按钮。
 - “更新”按钮：检查 GitHub 最新发布，下载后校验 SHA-256，自动替换程序文件、重启已安装的服务并重新打开界面；也可以先打开发布页查看更新内容。
 - `no_vpn.exe --version` 和 `--help` 显示项目地址。
-- 自述文件重新整理，新增“下载与准备”“更新程序”和本节更新记录。
+- 自述文件重新整理：顶部加入界面截图，新增“下载与准备”“更新程序”和本节更新记录。
+- 详细日志、参数错误提示全部改为中文（动作结果显示为“放行原包 / 修改原包 / 丢弃原包”）。
+- 修复：程序出错时，即使输出被重定向（脚本、隐藏窗口），也会一直等待回车。
+- 修复：从控制台误用 `--service` 时，服务日志里多写一行“以服务启动”。
 
 ### 0.2.0（2026-12-20）
 

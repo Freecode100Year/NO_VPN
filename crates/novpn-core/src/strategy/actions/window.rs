@@ -38,7 +38,7 @@ impl Rewrite {
                     t.options[i].data[0] = s;
                     changed = true;
                 } else if s > old {
-                    d.dlog(|| "wsize: not increasing scale factor".into());
+                    d.dlog(|| "wsize：不增大窗口缩放因子".into());
                 }
             }
         }
@@ -111,7 +111,7 @@ impl DesyncAction for WsSize {
                 v = Verdict::Modify;
             }
             if !d.pkt.payload.is_empty() && self.forced_cutoff.is_none_or(|f| f.matches(d.l7payload)) {
-                d.dlog(|| "wssize: forced cutoff".into());
+                d.dlog(|| "wssize：强制停止处理该连接".into());
                 d.cutoff_self();
             }
         }

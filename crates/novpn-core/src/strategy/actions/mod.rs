@@ -60,9 +60,9 @@ pub fn build(func: &str, a: &Args, blobs: &BlobStore) -> Result<Box<dyn DesyncAc
         "http_unixeol" => Box::new(http::UnixEol::new(a)?),
         "luaexec" | "multidisorder_legacy" | "oob" | "udplen" | "dht_dn" | "synack" | "synack_split" | "tls_client_hello_clone"
         | "wssize_fixer" | "circular" | "repeater" | "condition" | "stopif" | "udp2icmp" => {
-            return Err(format!("action '{func}' is not implemented in NO_VPN (it requires the zapret2 Lua runtime or is not a client-side technique)"));
+            return Err(format!("NO_VPN 没有实现动作 '{func}'（它需要 zapret2 的 Lua 运行时，或者不是客户端技术）"));
         }
-        _ => return Err(format!("unknown action '{func}'. available: {}", ACTIONS.join(", "))),
+        _ => return Err(format!("未知的动作 '{func}'。可用：{}", ACTIONS.join(", "))),
     };
     Ok(r)
 }
@@ -92,7 +92,7 @@ pub(crate) fn blob_arg(a: &Args, k: &str, blobs: &BlobStore) -> Result<Option<Op
         Some(name) => match blobs.resolve(name) {
             Some(b) => Ok(Some(Some(b))),
             None if a.has("optional") => Ok(Some(None)),
-            None => Err(format!("blob '{name}' not found (define it with --blob={name}:...)")),
+            None => Err(format!("找不到数据块 '{name}'（用 --blob={name}:... 定义）")),
         },
     }
 }

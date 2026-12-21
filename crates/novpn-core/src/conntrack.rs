@@ -271,11 +271,11 @@ impl Default for Timeouts {
 impl Timeouts {
     /// `S:E:F[:U]`
     pub fn parse(s: &str) -> Result<Timeouts, String> {
-        let v: Vec<u64> = s.split(':').map(|x| x.parse::<u64>().map_err(|_| format!("bad ctrack timeouts '{s}'"))).collect::<Result<_, _>>()?;
+        let v: Vec<u64> = s.split(':').map(|x| x.parse::<u64>().map_err(|_| format!("无效的连接跟踪超时 '{s}'"))).collect::<Result<_, _>>()?;
         match v.as_slice() {
             [a, b, c] => Ok(Timeouts { syn: *a, est: *b, fin: *c, udp: 60 }),
             [a, b, c, d] => Ok(Timeouts { syn: *a, est: *b, fin: *c, udp: *d }),
-            _ => Err(format!("bad ctrack timeouts '{s}' (expected S:E:F[:U])")),
+            _ => Err(format!("无效的连接跟踪超时 '{s}'（应为 S:E:F[:U]）")),
         }
     }
 }

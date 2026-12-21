@@ -301,6 +301,11 @@ pub fn console_utf8() {
 /// When started by double click (or by UAC elevation) the console closes on
 /// exit and the error message is lost: wait for Enter if we own the console.
 pub fn pause_if_own_console() {
+    use std::io::IsTerminal;
+    // 输出被重定向（脚本、隐藏窗口）时没人能看到提示，不要等待
+    if !std::io::stderr().is_terminal() || !std::io::stdin().is_terminal() {
+        return;
+    }
     let mut list = [0u32; 4];
     let n = unsafe { GetConsoleProcessList(list.as_mut_ptr(), list.len() as u32) };
     if n == 1 {

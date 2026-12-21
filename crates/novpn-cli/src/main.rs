@@ -240,10 +240,9 @@ fn service_log_path(name: &str) -> std::path::PathBuf {
 fn run_service(cfg: Config, filter: String, mut log: Logger) -> Result<(), String> {
     let name = cfg.service.name.clone().unwrap_or_else(|| "no_vpn".into());
     let svc_name = name.clone();
-    let path = service_log_path(&name);
-    log.redirect_info(&path)?;
-    log.info(&format!("NO_VPN {VERSION} 以服务 {name} 启动，工作目录 {}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()));
+    log.redirect_info(&service_log_path(&name))?;
     let body: novpn_win::service::ServiceBody = Box::new(move |quit| {
+        log.info(&format!("NO_VPN {VERSION} 以服务 {name} 启动，工作目录 {}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()));
         let mut errlog = Logger { debug_stderr: false, debug_file: None, info_file: open_append(&service_log_path(&name)).ok() };
         let r = run_capture(cfg, filter, log, quit);
         if let Err(e) = &r {

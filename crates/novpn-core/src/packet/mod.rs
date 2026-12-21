@@ -289,23 +289,23 @@ impl Packet {
     /// Parse a raw IP packet (no link layer).
     pub fn parse(buf: &[u8]) -> Result<Packet, Error> {
         if buf.is_empty() {
-            return Err(Error("empty packet"));
+            return Err(Error("空报文"));
         }
         match buf[0] >> 4 {
             4 => Self::parse_v4(buf),
             6 => Self::parse_v6(buf),
-            _ => Err(Error("not an IP packet")),
+            _ => Err(Error("不是 IP 报文")),
         }
     }
 
     fn parse_v4(buf: &[u8]) -> Result<Packet, Error> {
         if buf.len() < 20 {
-            return Err(Error("ipv4 header truncated"));
+            return Err(Error("IPv4 头不完整"));
         }
         let ihl = usize::from(buf[0] & 0x0f) * 4;
         let total = usize::from(be16(buf, 2));
         if ihl < 20 || total < ihl || total > buf.len() {
-            return Err(Error("ipv4 bad length"));
+            return Err(Error("IPv4 长度字段错误"));
         }
         let h = Ipv4Hdr {
             tos: buf[1],
@@ -323,11 +323,11 @@ impl Packet {
 
     fn parse_v6(buf: &[u8]) -> Result<Packet, Error> {
         if buf.len() < 40 {
-            return Err(Error("ipv6 header truncated"));
+            return Err(Error("IPv6 头不完整"));
         }
         let plen = usize::from(be16(buf, 4));
         if plen == 0 || 40 + plen > buf.len() {
-            return Err(Error("ipv6 bad length"));
+            return Err(Error("IPv6 长度字段错误"));
         }
         let end = 40 + plen;
         let mut next = buf[6];
@@ -336,7 +336,7 @@ impl Packet {
         let mut fragment = false;
         while matches!(next, IPPROTO_HOPOPTS | IPPROTO_ROUTING | IPPROTO_DSTOPTS | IPPROTO_FRAGMENT | IPPROTO_AH) {
             if off + 8 > end {
-                return Err(Error("ipv6 ext header truncated"));
+                return Err(Error("IPv6 扩展头不完整"));
             }
             let l = match next {
                 IPPROTO_FRAGMENT => 8,
@@ -344,7 +344,7 @@ impl Packet {
                 _ => (usize::from(buf[off + 1]) + 1) * 8,
             };
             if off + l > end {
-                return Err(Error("ipv6 ext header truncated"));
+                return Err(Error("IPv6 扩展头不完整"));
             }
             if next == IPPROTO_FRAGMENT {
                 fragment = true;
@@ -454,7 +454,7 @@ impl Packet {
             L4::Tcp(t) => {
                 let ol = t.options_len();
                 if ol > 40 {
-                    return Err(Error("tcp options exceed 40 bytes"));
+                    return Err(Error("TCP 选项超过 40 字节"));
                 }
                 out.extend_from_slice(&t.sport.to_be_bytes());
                 out.extend_from_slice(&t.dport.to_be_bytes());
@@ -478,7 +478,7 @@ impl Packet {
             L4::Udp(u) => {
                 let l = 8 + self.payload.len();
                 if l > 0xffff {
-                    return Err(Error("udp datagram too large"));
+                    return Err(Error("UDP 数据报过大"));
                 }
                 out.extend_from_slice(&u.sport.to_be_bytes());
                 out.extend_from_slice(&u.dport.to_be_bytes());
@@ -575,7 +575,7 @@ impl Packet {
             L3::V4(h) => {
                 let total = 20 + h.options_len() + l4.len();
                 if total > 0xffff {
-                    return Err(Error("ipv4 packet too large"));
+                    return Err(Error("IPv4 报文过大"));
                 }
                 let proto = match self.l4 {
                     L4::Tcp(_) => IPPROTO_TCP,
@@ -589,7 +589,7 @@ impl Packet {
             L3::V6(h) => {
                 let plen = h.exthdrs_len() + l4.len();
                 if plen > 0xffff {
-                    return Err(Error("ipv6 packet too large"));
+                    return Err(Error("IPv6 报文过大"));
                 }
                 let last = self.l4_proto_v6(h);
                 let first_next = h.exthdrs.first().map_or(last, |e| e.kind);
@@ -610,7 +610,7 @@ impl Packet {
     /// second fragment. Returns `None` if the packet is too short.
     pub fn build_ipfrag2(&self, opts: &BuildOpts, pos: usize, ident: u32, next2: Option<u8>) -> Result<Option<[Vec<u8>; 2]>, Error> {
         if pos % 8 != 0 || pos == 0 {
-            return Err(Error("ipfrag position must be a positive multiple of 8"));
+            return Err(Error("ipfrag 分片位置必须是 8 的正整数倍"));
         }
         let l4 = self.build_l4(opts)?;
         match &self.l3 {

@@ -20,7 +20,7 @@ impl Dir {
             Some("in") => Ok(Dir::In),
             Some("out") => Ok(Dir::Out),
             Some("any") => Ok(Dir::Any),
-            Some(x) => Err(format!("bad dir '{x}' (in|out|any)")),
+            Some(x) => Err(format!("无效的方向 '{x}'（in|out|any）")),
         }
     }
     pub fn check(self, outgoing: bool) -> bool {
@@ -46,7 +46,7 @@ pub struct AutoTtl {
 impl AutoTtl {
     /// `delta,min-max`, e.g. `-1,3-20`.
     pub fn parse(s: &str) -> Result<AutoTtl, String> {
-        let bad = || format!("bad autottl '{s}' (expected delta,min-max)");
+        let bad = || format!("无效的 autottl '{s}'（应为 差值,最小-最大）");
         let (d, mm) = s.split_once(',').ok_or_else(bad)?;
         let (mi, ma) = mm.split_once('-').ok_or_else(bad)?;
         let delta: i32 = d.parse().map_err(|_| bad())?;
@@ -118,7 +118,7 @@ pub fn parse_tcp_flags(s: &str) -> Result<u8, String> {
             "URG" => TH_URG,
             "ECE" => TH_ECE,
             "CWR" => TH_CWR,
-            _ => return Err(format!("bad tcp flag '{n}'")),
+            _ => return Err(format!("无效的 TCP 标志 '{n}'")),
         };
     }
     Ok(f)
@@ -131,7 +131,7 @@ fn opt_hex(a: &Args, k: &str, need_mod: usize, base: usize) -> Result<Option<Opt
         Some(v) => {
             let b = parse_hex(v).map_err(|e| format!("{k}: {e}"))?;
             if b.len() < base || (b.len() - base) % need_mod != 0 {
-                return Err(format!("{k}: data length must be {base}+N*{need_mod}"));
+                return Err(format!("{k}：数据长度必须是 {base}+N*{need_mod}"));
             }
             Ok(Some(Some(b)))
         }
@@ -157,7 +157,7 @@ impl Fooling {
         };
         for k in ["tcp_seq", "tcp_ack", "tcp_ts"] {
             if a.get(k) == Some("") {
-                return Err(format!("{k} requires an increment value"));
+                return Err(format!("{k} 需要一个增量值"));
             }
         }
         f.tcp_md5 = match a.get("tcp_md5") {
@@ -166,7 +166,7 @@ impl Fooling {
             Some(v) => {
                 let b = parse_hex(v).map_err(|e| format!("tcp_md5: {e}"))?;
                 if b.len() != 16 {
-                    return Err("tcp_md5: data must be 16 bytes".into());
+                    return Err("tcp_md5：数据必须是 16 字节".into());
                 }
                 Some(Some(b))
             }
@@ -216,7 +216,7 @@ impl IpIdOpts {
             Some("rnd") => Some(IpIdMode::Rnd),
             Some("zero") => Some(IpIdMode::Zero),
             Some("none") => Some(IpIdMode::None),
-            Some(x) => return Err(format!("bad ip_id '{x}' (seq|rnd|zero|none)")),
+            Some(x) => return Err(format!("无效的 ip_id '{x}'（seq|rnd|zero|none）")),
         };
         Ok(IpIdOpts { mode, conn: a.has("ip_id_conn") })
     }
@@ -236,12 +236,12 @@ impl IpFragOpts {
         match a.get("ipfrag") {
             None => return Ok(None),
             Some("") | Some("ipfrag2") => {}
-            Some(x) => return Err(format!("ipfrag: only the built-in 'ipfrag2' fragmenter is supported, got '{x}'")),
+            Some(x) => return Err(format!("ipfrag：只支持内置的 'ipfrag2' 分片方式，实际是 '{x}'")),
         }
         let pos = |k: &str, def: usize| -> Result<usize, String> {
             let v = a.int_range(k, blobs, 8, 0xfff8)?.map_or(def, |v| v as usize);
             if v % 8 != 0 {
-                return Err(format!("{k} must be a multiple of 8"));
+                return Err(format!("{k} 必须是 8 的倍数"));
             }
             Ok(v)
         };

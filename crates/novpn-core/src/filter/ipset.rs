@@ -37,11 +37,11 @@ impl IpSet {
             return Ok(());
         }
         let (a, p) = s.split_once('/').map_or((s, None), |(a, p)| (a, Some(p)));
-        let ip: IpAddr = a.parse().map_err(|_| format!("bad ip address '{s}'"))?;
+        let ip: IpAddr = a.parse().map_err(|_| format!("无效的 IP 地址 '{s}'"))?;
         let (addr, v6) = to_u128(ip);
         let max = if v6 { 128 } else { 32 };
         let prefix = match p {
-            Some(p) => p.parse::<u8>().ok().filter(|&x| x <= max).ok_or_else(|| format!("bad prefix '{s}'"))?,
+            Some(p) => p.parse::<u8>().ok().filter(|&x| x <= max).ok_or_else(|| format!("无效的前缀长度 '{s}'"))?,
             None => max,
         };
         self.items.push(Cidr { addr: addr & mask(prefix, v6), prefix, v6 });

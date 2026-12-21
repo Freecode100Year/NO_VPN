@@ -17,14 +17,14 @@ impl CounterPos {
 
     pub fn parse(s: &str) -> Result<CounterPos, String> {
         let b = s.as_bytes();
-        let mode = *b.first().ok_or("empty counter position")?;
+        let mode = *b.first().ok_or("计数位置为空")?;
         if !b"ndspbxa".contains(&mode) {
-            return Err(format!("bad counter mode in '{s}' (allowed n d s p b a x)"));
+            return Err(format!("'{s}' 中的计数方式无效（可用 n d s p b a x）"));
         }
         if mode == b'x' || mode == b'a' {
             return Ok(CounterPos { mode, pos: 0 });
         }
-        let pos = s[1..].parse::<u32>().map_err(|_| format!("bad counter value in '{s}'"))?;
+        let pos = s[1..].parse::<u32>().map_err(|_| format!("'{s}' 中的计数值无效"))?;
         Ok(CounterPos { mode, pos })
     }
 }
@@ -82,7 +82,7 @@ impl Range {
     pub const NEVER: Range = Range { from: CounterPos::NEVER, to: CounterPos::NEVER, upper_cutoff: false };
 
     pub fn parse(s: &str) -> Result<Range, String> {
-        let err = || format!("bad range '{s}'");
+        let err = || format!("无效的范围 '{s}'");
         if s.is_empty() {
             return Err(err());
         }

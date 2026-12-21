@@ -194,9 +194,9 @@ impl TlsMod {
                 "none" => {}
                 "sni" => match v {
                     Some(x) if !x.is_empty() && x.len() < 256 => m.sni = Some(x.to_string()),
-                    _ => return Err(format!("tls_mod: 'sni' requires a value: {item}")),
+                    _ => return Err(format!("tls_mod：'sni' 需要一个值：{item}")),
                 },
-                _ => return Err(format!("tls_mod: unknown modifier '{k}'")),
+                _ => return Err(format!("tls_mod：未知的修改项 '{k}'")),
             }
         }
         Ok(m)
@@ -213,15 +213,15 @@ const TLDS: [&[u8; 3]; 6] = [b"com", b"org", b"net", b"edu", b"gov", b"biz"];
 pub fn apply_mod(m: &TlsMod, fake: &[u8], payload: Option<&[u8]>, rng: &mut Rng) -> Result<Vec<u8>, &'static str> {
     let mut t = fake.to_vec();
     if !is_client_hello(&t, false) || t.len() < 44 || t.len() < 44 + usize::from(t[43]) {
-        return Err("tls structure invalid");
+        return Err("TLS 结构无效");
     }
     let mut extlen_off = 0;
     if m.rndsni || m.sni.is_some() || m.padencap {
-        extlen_off = ext_len_offset(&t).ok_or("tls structure invalid")?;
+        extlen_off = ext_len_offset(&t).ok_or("TLS 结构无效")?;
     }
     if m.rndsni || m.sni.is_some() {
-        let (ext, elen) = find_ext(&t, EXT_SNI, false).ok_or("sni mod is set but tls does not have SNI")?;
-        let (sni, mut slen) = sni_host(&t, ext, elen).ok_or("tls has invalid SNI structure")?;
+        let (ext, elen) = find_ext(&t, EXT_SNI, false).ok_or("指定了 sni 修改，但该 TLS 没有 SNI")?;
+        let (sni, mut slen) = sni_host(&t, ext, elen).ok_or("TLS 的 SNI 结构无效")?;
         if let Some(new) = &m.sni {
             let nb = new.as_bytes();
             let delta = nb.len() as isize - slen as isize;
@@ -250,7 +250,7 @@ pub fn apply_mod(m: &TlsMod, fake: &[u8], payload: Option<&[u8]>, rng: &mut Rng)
         }
         if m.rndsni {
             if slen == 0 {
-                return Err("cannot apply rndsni: zero sized SNI");
+                return Err("无法应用 rndsni：SNI 长度为 0");
             }
             t[sni] = rng.az();
             if slen >= 7 {
@@ -281,7 +281,7 @@ pub fn apply_mod(m: &TlsMod, fake: &[u8], payload: Option<&[u8]>, rng: &mut Rng)
             let padlen_off;
             if let Some((ext, elen)) = find_ext(&t, EXT_PADDING, false) {
                 if ext + elen != t.len() {
-                    return Err("padencap: padding extension is not at the end");
+                    return Err("padencap：padding 扩展不在末尾");
                 }
                 padlen_off = ext - 2;
             } else {

@@ -132,9 +132,9 @@ pub fn send_ipfrag(d: &mut Dissect, pkt: &Packet, o: &SendOpts) -> bool {
                 }
                 fragmented = true;
             }
-            Ok(None) => d.dlog(|| "ipfrag: position exceeds packet length, sending unfragmented".into()),
+            Ok(None) => d.dlog(|| "ipfrag：分片位置超过报文长度，不分片发送".into()),
             Err(e) => {
-                d.dlog(|| format!("ipfrag: {e}"));
+                d.dlog(|| format!("ipfrag：{e}"));
                 return false;
             }
         }
@@ -143,7 +143,7 @@ pub fn send_ipfrag(d: &mut Dissect, pkt: &Packet, o: &SendOpts) -> bool {
         match pkt.build(&bo) {
             Ok(b) => out.push(b),
             Err(e) => {
-                d.dlog(|| format!("build failed: {e}"));
+                d.dlog(|| format!("构造报文失败：{e}"));
                 return false;
             }
         }

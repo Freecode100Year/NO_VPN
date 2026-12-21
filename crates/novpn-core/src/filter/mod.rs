@@ -20,7 +20,7 @@ impl PortItem {
             return Ok(PortItem { from: 1, to: 0xffff, neg: false });
         }
         let (neg, body) = s.strip_prefix('~').map_or((false, s), |b| (true, b));
-        let bad = || format!("bad port filter '{s}'");
+        let bad = || format!("无效的端口过滤 '{s}'");
         let (from, to) = match body.split_once('-') {
             Some((a, b)) => (a.parse::<u16>().map_err(|_| bad())?, b.parse::<u16>().map_err(|_| bad())?),
             None => {
@@ -84,11 +84,11 @@ impl PayloadSet {
         let (neg, body) = s.strip_prefix('~').map_or((false, s), |b| (true, b));
         let mut bits = 0u64;
         for name in body.split(',').filter(|x| !x.is_empty()) {
-            let idx = PAYLOAD_NAMES.iter().position(|n| !n.is_empty() && *n == name).ok_or_else(|| format!("unknown payload type '{name}'"))?;
+            let idx = PAYLOAD_NAMES.iter().position(|n| !n.is_empty() && *n == name).ok_or_else(|| format!("未知的负载类型 '{name}'"))?;
             bits |= 1 << idx;
         }
         if bits == 0 {
-            return Err(format!("empty payload list '{s}'"));
+            return Err(format!("负载类型列表为空：'{s}'"));
         }
         Ok(PayloadSet { bits, neg })
     }
@@ -127,7 +127,7 @@ impl ProtoSet {
             bits |= 1 << idx;
         }
         if bits == 0 {
-            return Err(format!("empty protocol list '{s}'"));
+            return Err(format!("协议列表为空：'{s}'"));
         }
         Ok(ProtoSet { bits })
     }

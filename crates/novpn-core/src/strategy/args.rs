@@ -32,10 +32,10 @@ impl Args {
             let part = part.as_str();
             let (k, v) = part.split_once('=').map_or((part, ""), |(k, v)| (k, v));
             if k.is_empty() {
-                return Err(format!("empty argument name in '{s}'"));
+                return Err(format!("'{s}' 中的参数名为空"));
             }
             if items.iter().any(|(x, _)| x == k) {
-                return Err(format!("duplicate argument '{k}'"));
+                return Err(format!("参数 '{k}' 重复"));
             }
             items.push((k.to_string(), v.to_string()));
         }
@@ -64,7 +64,7 @@ impl Args {
 
     pub fn int_range(&self, k: &str, blobs: &BlobStore, lo: i64, hi: i64) -> Result<Option<i64>, String> {
         match self.int(k, blobs)? {
-            Some(v) if v < lo || v > hi => Err(format!("argument '{k}' must be in {lo}..{hi}")),
+            Some(v) if v < lo || v > hi => Err(format!("参数 '{k}' 必须在 {lo}..{hi} 之间")),
             x => Ok(x),
         }
     }
@@ -73,7 +73,7 @@ impl Args {
     pub fn check_known(&self, func: &str, groups: &[&[&str]]) -> Result<(), String> {
         for k in self.keys() {
             if !groups.iter().any(|g| g.contains(&k)) {
-                return Err(format!("{func}: unknown argument '{k}'"));
+                return Err(format!("{func}：未知的参数 '{k}'"));
             }
         }
         Ok(())

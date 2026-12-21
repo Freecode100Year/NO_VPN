@@ -217,7 +217,7 @@ impl Engine {
             if stale {
                 let r = self.flows.get_mut(&k).and_then(|f| f.reasm.take());
                 if let Some(r) = r {
-                    self.dlog(&mut o, || "reasm: timeout, releasing held packets".into());
+                    self.dlog(&mut o, || "重组：等待超时，放行暂存的报文".into());
                     self.finish_reasm(Some(k), r, false, now_ms, &mut o);
                 }
                 self.held.remove(&k);
@@ -262,13 +262,13 @@ impl Engine {
                 if let Some(ch) = ch {
                     let mut r = flow.reasm.take().unwrap();
                     r.data = ch;
-                    self.dlog(o, || format!("reasm: QUIC ClientHello complete, {} bytes in {} datagrams", r.data.len(), r.pieces.len()));
+                    self.dlog(o, || format!("重组：QUIC ClientHello 完整，共 {} 字节，来自 {} 个数据报", r.data.len(), r.pieces.len()));
                     self.finish_reasm(Some(key), r, true, meta.now_ms, o);
                 }
                 return;
             }
             let r = flow.reasm.take().unwrap();
-            self.dlog(o, || "reasm: QUIC CRYPTO stream incomplete, releasing held datagrams".into());
+            self.dlog(o, || "重组：QUIC CRYPTO 数据不完整，放行暂存的数据报".into());
             self.finish_reasm(Some(key), r, false, meta.now_ms, o);
         }
         let flow = self.flows.get_mut(&key).expect("flow");
@@ -283,14 +283,14 @@ impl Engine {
                 if r.data.len() >= r.need {
                     let r = flow.reasm.take().unwrap();
                     flow.reasm_done = true;
-                    self.dlog(o, || format!("reasm: complete, {} bytes in {} pieces", r.data.len(), r.pieces.len()));
+                    self.dlog(o, || format!("重组：完成，共 {} 字节，{} 个分段", r.data.len(), r.pieces.len()));
                     self.finish_reasm(Some(key), r, true, meta.now_ms, o);
                 }
                 return;
             }
             let r = flow.reasm.take().unwrap();
             flow.reasm_done = true;
-            self.dlog(o, || "reasm: sequence mismatch, releasing held packets".into());
+            self.dlog(o, || "重组：序号不连续，放行暂存的报文".into());
             self.finish_reasm(Some(key), r, false, meta.now_ms, o);
         }
         // start a reassembly
@@ -308,7 +308,7 @@ impl Engine {
                         pieces: vec![HeldPacket { raw: raw.to_vec(), pkt, outbound: meta.outbound, counters, ifidx: meta.ifidx, subifidx: meta.subifidx }],
                         quic: None,
                     });
-                    self.dlog(o, || format!("reasm: TLS ClientHello needs {need} bytes, holding first segment"));
+                    self.dlog(o, || format!("重组：TLS ClientHello 共 {need} 字节，先暂存第一个分段"));
                     return;
                 }
             }
@@ -325,7 +325,7 @@ impl Engine {
                     pieces: vec![HeldPacket { raw: raw.to_vec(), pkt, outbound: meta.outbound, counters, ifidx: meta.ifidx, subifidx: meta.subifidx }],
                     quic: Some(asm),
                 });
-                self.dlog(o, || "reasm: QUIC ClientHello spans several Initial datagrams, holding".into());
+                self.dlog(o, || "重组：QUIC ClientHello 分布在多个 Initial 数据报中，先暂存".into());
                 return;
             }
         }
@@ -383,7 +383,7 @@ impl Engine {
             let np = select_profile(&self.strategy, &facts);
             if np != flow.profile || !flow.profile_selected {
                 if flow.profile_selected && self.cfg.debug {
-                    o.log.push(format!("profile change {:?} -> {:?}", flow.profile, np));
+                    o.log.push(format!("profile 切换 {:?} → {:?}", flow.profile, np));
                 }
                 flow.profile = np;
                 flow.inst_cutoff.clear();
@@ -482,7 +482,7 @@ impl Engine {
         }
         if let Some(r) = rst_to_client {
             if let Ok(b) = r.build(&BuildOpts::default()) {
-                self.dlog(o, || format!("autohostlist: {host}: sending RST to retransmitter"));
+                self.dlog(o, || format!("自动列表：{host}：向重传方发送 RST"));
                 o.out.push(Out::Send { data: b, outbound: false, ifidx: meta.ifidx, subifidx: meta.subifidx });
             }
         }
@@ -490,7 +490,7 @@ impl Engine {
             R::None => {}
             R::Success => {
                 if self.fails.remove(&(pi, host.clone())).is_some() {
-                    self.dlog(o, || format!("autohostlist: {host}: fail counter reset, website is working"));
+                    self.dlog(o, || format!("自动列表：{host}：网站可以访问，失败计数清零"));
                 }
             }
             R::Fail => self.autohost_failed(pi, &host, &ah, meta.now_ms, o),
@@ -504,7 +504,7 @@ impl Engine {
         }
         e.0 += 1;
         let count = e.0;
-        self.dlog(o, || format!("autohostlist: {host}: fail counter {count}/{}", ah.fail_threshold));
+        self.dlog(o, || format!("自动列表：{host}：失败计数 {count}/{}", ah.fail_threshold));
         if count >= ah.fail_threshold {
             self.fails.remove(&(pi, host.to_string()));
             let p = &mut self.strategy.profiles[pi];
@@ -593,7 +593,7 @@ impl Engine {
                 f.all_cutoff[dir] = true;
             }
             if debug {
-                o.log.push(format!("profile {}: all instances cut off ({})", profile.display_name(), if outgoing { "out" } else { "in" }));
+                o.log.push(format!("profile {}：所有动作都已停止处理该连接（{}）", profile.display_name(), if outgoing { "出站" } else { "入站" }));
             }
             emit_orig(o);
             return;
@@ -630,7 +630,7 @@ impl Engine {
             d.cutoff = Default::default();
             let v = inst.action.apply(&mut d);
             if debug {
-                d.log.push(format!("profile {} '{}': {:?}", profile.display_name(), inst.spec, v));
+                d.log.push(format!("profile {} '{}'：{}", profile.display_name(), inst.spec, v.zh()));
             }
             verdict = verdict.merge(v);
             if let Some(ic) = inst_cutoff.as_deref_mut() {
@@ -651,7 +651,7 @@ impl Engine {
             Verdict::Modify => match d.pkt.build(&BuildOpts::default()) {
                 Ok(b) => o.out.push(Out::Send { data: b, outbound: outgoing, ifidx: meta.ifidx, subifidx: meta.subifidx }),
                 Err(e) => {
-                    o.log.push(format!("modify failed ({e}), passing original"));
+                    o.log.push(format!("修改报文失败（{e}），原样放行"));
                     emit_orig(o);
                 }
             },

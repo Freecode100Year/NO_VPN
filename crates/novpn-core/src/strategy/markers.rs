@@ -49,19 +49,19 @@ impl PosMarker {
             return Ok(PosMarker::abs(i32::from(v)));
         }
         if let Some(p) = s.strip_suffix('%') {
-            let v: i32 = p.parse().map_err(|_| format!("bad percent marker '{s}'"))?;
+            let v: i32 = p.parse().map_err(|_| format!("无效的百分比标记 '{s}'"))?;
             if !(0..=100).contains(&v) {
-                return Err(format!("percent marker out of range '{s}'"));
+                return Err(format!("百分比标记超出范围 '{s}'"));
             }
             return Ok(PosMarker { marker: Marker::Percent, pos: v });
         }
         let split = s.find(['+', '-']).unwrap_or(s.len());
         let (name, off) = s.split_at(split);
-        let marker = NAMES.iter().find(|(n, _)| *n == name).map(|(_, m)| *m).ok_or_else(|| format!("unknown marker '{s}'"))?;
+        let marker = NAMES.iter().find(|(n, _)| *n == name).map(|(_, m)| *m).ok_or_else(|| format!("未知的位置标记 '{s}'"))?;
         let pos = if off.is_empty() {
             0
         } else {
-            i32::from(off.parse::<i16>().map_err(|_| format!("bad marker offset '{s}'"))?)
+            i32::from(off.parse::<i16>().map_err(|_| format!("无效的标记偏移 '{s}'"))?)
         };
         Ok(PosMarker { marker, pos })
     }

@@ -49,19 +49,19 @@ pub fn valid_name(n: &str) -> bool {
 pub fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
     let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
     if s.len() % 2 != 0 {
-        return Err(format!("odd length hex string '{s}'"));
+        return Err(format!("十六进制字符串长度必须是偶数：'{s}'"));
     }
     (0..s.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| format!("bad hex string '{s}'")))
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| format!("无效的十六进制字符串：'{s}'")))
         .collect()
 }
 
 /// Parse the value of `--blob=` into (name, source). File reading is done by the caller.
 pub fn parse_blob_arg(arg: &str) -> Result<(String, BlobSource), String> {
-    let (name, spec) = arg.split_once(':').ok_or_else(|| format!("--blob: expected name:value, got '{arg}'"))?;
+    let (name, spec) = arg.split_once(':').ok_or_else(|| format!("--blob：应写成 名字:值，实际是 '{arg}'"))?;
     if !valid_name(name) {
-        return Err(format!("--blob: invalid blob name '{name}'"));
+        return Err(format!("--blob：无效的数据块名字 '{name}'"));
     }
     if spec.starts_with("0x") || spec.starts_with("0X") {
         return Ok((name.to_string(), BlobSource::Hex(parse_hex(spec)?)));
@@ -69,14 +69,14 @@ pub fn parse_blob_arg(arg: &str) -> Result<(String, BlobSource), String> {
     let mut s = spec;
     let mut offset = 0;
     if let Some(r) = s.strip_prefix('+') {
-        let (o, rest) = r.split_once('@').ok_or_else(|| format!("--blob: expected +ofs@file in '{arg}'"))?;
-        offset = o.parse().map_err(|_| format!("--blob: bad offset in '{arg}'"))?;
+        let (o, rest) = r.split_once('@').ok_or_else(|| format!("--blob：'{arg}' 中应写成 +偏移@文件"))?;
+        offset = o.parse().map_err(|_| format!("--blob：'{arg}' 中的偏移无效"))?;
         s = rest;
     } else if let Some(r) = s.strip_prefix('@') {
         s = r;
     }
     if s.is_empty() {
-        return Err(format!("--blob: missing file name in '{arg}'"));
+        return Err(format!("--blob：'{arg}' 缺少文件名"));
     }
     Ok((name.to_string(), BlobSource::File { path: s.to_string(), offset }))
 }
@@ -105,9 +105,9 @@ impl BlobStore {
     /// Numeric argument that may be `#name` (blob length).
     pub fn resolve_number(&self, v: &str) -> Result<i64, String> {
         if let Some(n) = v.strip_prefix('#') {
-            return self.get(n).map(|b| b.len() as i64).ok_or_else(|| format!("blob '{n}' not found"));
+            return self.get(n).map(|b| b.len() as i64).ok_or_else(|| format!("找不到数据块 '{n}'"));
         }
-        v.parse::<i64>().map_err(|_| format!("bad number '{v}'"))
+        v.parse::<i64>().map_err(|_| format!("无效的数字 '{v}'"))
     }
 }
 
