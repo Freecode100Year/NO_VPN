@@ -89,7 +89,34 @@ unsafe extern "system" {
     pub fn SetTimer(h: HWND, id: usize, ms: u32, f: isize) -> usize;
     pub fn DestroyWindow(h: HWND) -> i32;
     pub fn SetFocus(h: HWND) -> HWND;
+    pub fn PostMessageW(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> i32;
 }
+
+#[repr(C)]
+pub struct INITCOMMONCONTROLSEX {
+    pub dwSize: u32,
+    pub dwICC: u32,
+}
+
+#[repr(C)]
+pub struct NMHDR {
+    pub hwndFrom: HWND,
+    pub idFrom: usize,
+    pub code: u32,
+}
+
+#[link(name = "comctl32", kind = "raw-dylib")]
+unsafe extern "system" {
+    pub fn InitCommonControlsEx(i: *const INITCOMMONCONTROLSEX) -> i32;
+}
+
+pub const ICC_LINK_CLASS: u32 = 0x8000;
+pub const ICC_STANDARD_CLASSES: u32 = 0x4000;
+pub const WM_NOTIFY: u32 = 0x004E;
+pub const NM_CLICK: u32 = -2i32 as u32;
+pub const NM_RETURN: u32 = -4i32 as u32;
+pub const MB_YESNOCANCEL: u32 = 0x3;
+pub const IDNO: i32 = 7;
 
 #[link(name = "gdi32", kind = "raw-dylib")]
 unsafe extern "system" {
@@ -144,6 +171,7 @@ pub const ES_WANTRETURN: u32 = 0x1000;
 pub const BS_AUTOCHECKBOX: u32 = 0x0003;
 pub const CBS_DROPDOWNLIST: u32 = 0x0003;
 pub const SS_CENTERIMAGE: u32 = 0x0200;
+pub const SS_RIGHT: u32 = 0x0002;
 pub const SS_ENDELLIPSIS: u32 = 0x4000;
 
 pub const CW_USEDEFAULT: i32 = 0x8000_0000_u32 as i32;

@@ -10,6 +10,7 @@ use config::{Config, DebugTarget};
 use novpn_core::replay::{Engine, Event};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPO_URL: &str = "https://github.com/Freecode100Year/NO_VPN";
 
 const HELP: &str = r#"NO_VPN —— Windows 报文级 DPI 对抗工具（基于 WinDivert，参数兼容 winws2）
 
@@ -88,6 +89,7 @@ WinDivert 过滤器（决定哪些包进入用户态）：
   --replay-local=CIDR列表   本机地址（判断方向），默认按私有地址判断
 
 需要：管理员权限；WinDivert 2.2.x 的 WinDivert.dll 与 WinDivert64.sys 放在 no_vpn.exe 同目录。
+项目地址与新版本下载：https://github.com/Freecode100Year/NO_VPN
 "#;
 
 /// Debug lines go to the --debug target; info lines go to the console, or in
@@ -307,7 +309,7 @@ fn real_main() -> Result<(), String> {
         return Ok(());
     }
     if cfg.version {
-        println!("NO_VPN {VERSION}");
+        println!("NO_VPN {VERSION}\n项目地址：{REPO_URL}\n下载新版本：{REPO_URL}/releases");
         return Ok(());
     }
     if let Some(name) = &cfg.service.uninstall {

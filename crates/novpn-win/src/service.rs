@@ -306,3 +306,27 @@ pub fn query(name: &str) -> Result<SvcState, WinError> {
         x => SvcState::Other(x),
     })
 }
+
+/// 重启正在运行的服务（更新程序文件后让服务加载新版本）。
+pub fn restart(name: &str) -> Result<(), WinError> {
+    let m = scm()?;
+    let wname = wide(name);
+    let svc = unsafe { OpenServiceW(m.0, wname.as_ptr(), SERVICE_ALL_ACCESS) };
+    if svc.is_null() {
+        return Err(WinError::Io { what: "OpenService", code: last_error() });
+    }
+    let svc = Sc(svc);
+    let mut st = ServiceStatus::default();
+    if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut st) } != 0 {
+        for _ in 0..150 {
+            if unsafe { QueryServiceStatus(svc.0, &mut st) } == 0 || st.current_state == SERVICE_STOPPED {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    if unsafe { StartServiceW(svc.0, 0, null()) } == 0 {
+        return Err(WinError::Io { what: "StartService", code: last_error() });
+    }
+    Ok(())
+}

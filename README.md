@@ -4,21 +4,26 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 
 参数与 zapret2 的 `winws2` 兼容：常见的 `--wf-*`、`--filter-*`、`--hostlist*`、`--payload`、`--in-range/--out-range`、`--lua-desync=动作:参数` 写法可以直接沿用。区别是 NO_VPN 不运行 Lua，zapret-antidpi.lua 中常用的动作都已用 Rust 内置实现。
 
-> **状态**：0.2.0，开发早期。核心逻辑有单元测试和离线回放覆盖，并已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+- 项目地址：<https://github.com/Freecode100Year/NO_VPN>
+- 下载：<https://github.com/Freecode100Year/NO_VPN/releases>（每次更新的内容见文末的[更新记录](#更新记录)）
 
-## 准备
+> **状态**：0.3.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+
+## 下载与准备
 
 1. 只支持 **Windows 10/11 x64**（不支持 ARM64，WinDivert 没有 ARM64 驱动）。
-2. 从 WinDivert 官方发布页 <https://github.com/basil00/WinDivert/releases> 下载 **WinDivert 2.2.2**，从压缩包的 `x64` 目录取出 `WinDivert.dll` 和 `WinDivert64.sys`，放到 `no_vpn.exe` 所在目录。
+2. 从[发布页](https://github.com/Freecode100Year/NO_VPN/releases)下载最新的 `NO_VPN-版本-windows-x64.zip`，解压到一个单独的目录。压缩包里已附带 WinDivert 2.2.2 官方的 `WinDivert.dll` 和 `WinDivert64.sys`。
+   如果是自己编译，请从 WinDivert 官方发布页 <https://github.com/basil00/WinDivert/releases> 下载 **WinDivert 2.2.2**，把压缩包 `x64` 目录里的这两个文件放到 `no_vpn.exe` 所在目录。
 3. 以管理员身份运行（程序内嵌了 UAC 清单，双击会弹出提权确认）。
 
 目录结构：
 
 ```
+no_vpn_gui.exe    图形界面
 no_vpn.exe        命令行版本（服务也运行它）
-no_vpn_gui.exe    图形界面（可选）
 WinDivert.dll
 WinDivert64.sys
+examples\default.conf
 ```
 
 ## 快速开始
@@ -45,7 +50,19 @@ no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
 - “检查参数”只解析参数、显示 profile 与生成的 WinDivert 过滤器；“启动 / 停止”在界面里运行，下方实时显示统计和日志，勾选“详细日志”可看到每个报文的处理过程；
 - “安装为服务”把当前参数保存为程序目录下的 `no_vpn.conf`，并注册为开机自启的 Windows 服务（需要同目录有 `no_vpn.exe`）；“卸载服务”停止并删除它。
 
+- 窗口底部显示项目地址（点击在浏览器中打开）、当前版本和“更新”按钮。
+
 界面里编辑的参数保存在 `no_vpn_gui.conf`，下次打开自动载入。
+
+## 更新程序
+
+点图形界面右下角的“更新”：
+
+1. 程序读取 GitHub 上的最新发布，与当前版本比较；已是最新时会直接告诉你。
+2. 有新版本时可以选择“是”自动更新，或“否”先打开发布页查看更新内容。
+3. 自动更新会下载压缩包，并按 GitHub 给出的 SHA-256 校验，不一致就放弃。校验通过后停止界面里正在运行的实例，替换程序目录里有变化的文件，重启已安装的服务，最后重新打开界面。被替换的旧文件先改名为 `*.old`，下次启动时自动删除。你的 `no_vpn_gui.conf`、`no_vpn.conf`、hostlist 等文件不会被改动。
+
+更新会访问 `api.github.com` 和 `github.com`，并使用系统的代理设置。不用界面时，也可以手动从发布页下载，解压覆盖原目录。
 
 ## 作为 Windows 服务运行
 
@@ -146,10 +163,39 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 NO_VPN 以 [MIT](LICENSE) 许可发布。
 
 - 策略语义、过滤器字符串和默认伪造 ClientHello 移植自 [zapret2](https://github.com/bol-van/zapret2)（MIT，© bol-van）。
-- WinDivert 采用 LGPLv3 / GPLv2 双许可。NO_VPN 不包含、也不静态链接 WinDivert，只在运行时从程序目录加载 `WinDivert.dll`，用户可以自行替换。如果你把 WinDivert 和 NO_VPN 打包一起分发，需要附带 WinDivert 的许可证文本，并注明其源码地址。
+- WinDivert 采用 LGPLv3 / GPLv2 双许可。源码仓库不包含 WinDivert，程序也不静态链接它，只在运行时从程序目录加载 `WinDivert.dll`，用户可以自行替换。发布的压缩包原样附带官方 WinDivert 2.2.2，并在 `licenses/` 中附上许可证全文（源码：<https://github.com/basil00/WinDivert>）。
 
 详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 免责声明
 
 本工具仅用于在合法前提下改善网络连通性和进行网络研究。请遵守所在地的法律法规。
+
+## 更新记录
+
+新版本在上。每次发布都会在这里写明更新内容。
+
+### 0.3.0（2026-12-21）
+
+- 图形界面底部新增项目地址（可点击打开）、当前版本号和“更新”按钮。
+- “更新”按钮：检查 GitHub 最新发布，下载后校验 SHA-256，自动替换程序文件、重启已安装的服务并重新打开界面；也可以先打开发布页查看更新内容。
+- `no_vpn.exe --version` 和 `--help` 显示项目地址。
+- 自述文件重新整理，新增“下载与准备”“更新程序”和本节更新记录。
+
+### 0.2.0（2026-12-20）
+
+- 新增图形界面 `no_vpn_gui.exe`：预设、参数编辑、检查参数、启动/停止、实时统计与日志、一键安装或卸载服务。原生 Win32 界面，不需要显卡。
+- 新增 Windows 服务模式：`--install-service` / `--uninstall-service`，服务开机自启，崩溃后自动重启，日志写入程序目录。
+- 新增 QUIC Initial 解密（v1、v2），可按 SNI 匹配 hostlist；分成多个报文发送的 QUIC ClientHello 会先重组。
+- `--reasm-disable=quic_initial` 生效。
+- 修复：服务运行时，在前台用相同过滤器启动没有被拒绝。
+- 修复：暂存后重发的报文会重新计算校验和。
+- 性能：定时任务只检查有暂存报文的连接，全表过期扫描改为每秒一次。新增 `bench` 基准示例。
+
+### 0.1.0（2026-12-20）
+
+- 首个版本：基于 WinDivert 的报文级 DPI 对抗，参数兼容 winws2。
+- 动作：fake、multisplit、multidisorder、fakedsplit、fakeddisorder、hostfakesplit、tcpseg、syndata、wsize/wssize、HTTP 头改写、pktmod、send、drop、rst。
+- profile 匹配：端口、L7 协议、hostlist、ipset，以及自动 hostlist；`--payload`、`--in-range` / `--out-range`；跨分段 TLS ClientHello 重组。
+- WinDivert 过滤器生成与 winws2 逐字节一致；UAC 清单；动态加载 WinDivert.dll。
+- `--replay-pcap` 离线回放，没有 Windows 也能验证策略。

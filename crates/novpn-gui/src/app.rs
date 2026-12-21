@@ -17,6 +17,8 @@ use novpn_win::run::{Hooks, Stats, run};
 use novpn_win::service::{self, SvcState};
 
 use crate::presets::PRESETS;
+use crate::update::{CURRENT, REPO_URL, Release, is_newer};
+use crate::updater;
 use crate::win32::*;
 
 const SERVICE: &str = "no_vpn";
@@ -35,6 +37,8 @@ const ID_INSTALL: usize = 108;
 const ID_UNINSTALL: usize = 109;
 const ID_FOLDER: usize = 110;
 const ID_CLEAR: usize = 111;
+const ID_UPDATE: usize = 112;
+const ID_LINK: usize = 113;
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 
@@ -69,6 +73,14 @@ struct Controls {
     lbl_log: HWND,
     clear: HWND,
     log: HWND,
+    link: HWND,
+    version: HWND,
+    update: HWND,
+}
+
+enum UpdResult {
+    Checked(Result<Release, String>),
+    Downloaded(Release, Result<PathBuf, String>),
 }
 
 struct App {
@@ -80,6 +92,11 @@ struct App {
     shared: Arc<Shared>,
     ticks: u32,
     svc_state: Option<SvcState>,
+    upd: Option<JoinHandle<UpdResult>>,
+    /// 发现新版本后，等 App 借用结束再弹出询问框。
+    ask_update: Option<Release>,
+    /// 用户在检查时点了按钮（手动检查才提示“已是最新”）。
+    upd_manual: bool,
 }
 
 /// A message box to show once the App borrow has ended.
@@ -144,7 +161,7 @@ impl App {
 
     fn create(hwnd: HWND) -> App {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-        let mut a = App { hwnd, dpi, font: Self::make_font(dpi), c: Controls::default(), worker: None, shared: Arc::default(), ticks: 0, svc_state: None };
+        let mut a = App { hwnd, dpi, font: Self::make_font(dpi), c: Controls::default(), worker: None, shared: Arc::default(), ticks: 0, svc_state: None, upd: None, ask_update: None, upd_manual: false };
         let btn = WS_TABSTOP;
         let multi = WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL;
         a.c.lbl_preset = a.child("STATIC", "预设：", SS_CENTERIMAGE, 0, 0);
@@ -164,6 +181,9 @@ impl App {
         a.c.lbl_log = a.child("STATIC", "日志：", SS_CENTERIMAGE, 0, 0);
         a.c.clear = a.child("BUTTON", "清空日志", btn, 0, ID_CLEAR);
         a.c.log = a.child("EDIT", "", multi | ES_READONLY, WS_EX_CLIENTEDGE, 0);
+        a.c.link = a.child("SysLink", &format!("项目地址：<a href=\"{REPO_URL}\">{REPO_URL}</a>"), WS_TABSTOP, 0, ID_LINK);
+        a.c.version = a.child("STATIC", &format!("当前版本 {CURRENT}"), SS_CENTERIMAGE | SS_RIGHT, 0, 0);
+        a.c.update = a.child("BUTTON", "更新", btn, 0, ID_UPDATE);
         unsafe {
             SendMessageW(a.c.config, EM_SETLIMITTEXT, 0, 0);
             SendMessageW(a.c.log, EM_SETLIMITTEXT, 0, 0);
@@ -183,6 +203,7 @@ impl App {
         if !is_elevated() {
             a.append_log("警告：没有管理员权限，无法启动。请右键“以管理员身份运行”。");
         }
+        updater::cleanup(&exe_dir());
         unsafe { SetTimer(hwnd, 1, 200, 0) };
         a
     }
@@ -207,7 +228,7 @@ impl App {
         y += row + s(6);
         mv(self.c.lbl_config, m, y, w - 2 * m, s(24));
         y += s(26);
-        let fixed = y + gap + row + s(6) + s(26) + s(4) + row + s(4) + m;
+        let fixed = y + gap + row + s(6) + s(26) + s(4) + row + s(4) + gap + row + m;
         let flex = (hgt - fixed).max(s(120));
         let cfg_h = flex * 45 / 100;
         mv(self.c.config, m, y, w - 2 * m, cfg_h);
@@ -231,7 +252,11 @@ impl App {
         mv(self.c.lbl_log, m, y, s(80), row);
         mv(self.c.clear, w - m - bw, y, bw, row);
         y += row + s(4);
-        mv(self.c.log, m, y, w - 2 * m, hgt - y - m);
+        let foot = hgt - m - row;
+        mv(self.c.log, m, y, w - 2 * m, foot - gap - y);
+        mv(self.c.update, w - m - bw, foot, bw, row);
+        mv(self.c.version, w - m - bw - gap - s(160), foot, s(160), row);
+        mv(self.c.link, m, foot + (row - s(20)) / 2, w - 2 * m - bw - gap - s(170), s(22));
     }
 
     fn dpi_changed(&mut self, dpi: u32, suggested: &RECT) {
@@ -239,7 +264,7 @@ impl App {
         let old = self.font;
         self.font = Self::make_font(self.dpi);
         let c = &self.c;
-        for h in [c.lbl_preset, c.preset, c.load, c.lbl_config, c.config, c.start, c.stop, c.check, c.verbose, c.install, c.uninstall, c.folder, c.status, c.svc, c.lbl_log, c.clear, c.log] {
+        for h in [c.lbl_preset, c.preset, c.load, c.lbl_config, c.config, c.start, c.stop, c.check, c.verbose, c.install, c.uninstall, c.folder, c.status, c.svc, c.lbl_log, c.clear, c.log, c.link, c.version, c.update] {
             unsafe { SendMessageW(h, WM_SETFONT, self.font as usize, 1) };
         }
         unsafe {
@@ -381,11 +406,115 @@ impl App {
                 set_text(self.c.status, &format!("运行中 · {}", stats_text(&st)));
             }
         }
+        if self.upd.as_ref().is_some_and(|h| h.is_finished()) {
+            let r = self.upd.take().unwrap().join();
+            if let Ok(r) = r {
+                if let Some(p) = self.update_result(r) {
+                    popup = Some(p);
+                }
+            } else {
+                self.update_idle();
+            }
+        }
         self.ticks += 1;
         if self.ticks % 5 == 0 {
             self.refresh_service();
         }
         popup
+    }
+
+    fn update_idle(&self) {
+        set_text(self.c.update, "更新");
+        enable(self.c.update, true);
+    }
+
+    /// 后台检查最新发布。`manual` = 用户点了按钮（自动检查时不提示“已是最新”）。
+    fn check_update(&mut self, manual: bool) {
+        if self.upd.is_some() {
+            return;
+        }
+        self.upd_manual = manual;
+        set_text(self.c.update, "正在检查…");
+        enable(self.c.update, false);
+        self.upd = Some(std::thread::spawn(|| UpdResult::Checked(updater::check())));
+    }
+
+    fn begin_download(&mut self, rel: Release) {
+        if self.upd.is_some() {
+            return;
+        }
+        set_text(self.c.update, "正在下载…");
+        enable(self.c.update, false);
+        let sh = self.shared.clone();
+        self.upd = Some(std::thread::spawn(move || {
+            let r = updater::download(&rel, &|s| sh.log(s));
+            UpdResult::Downloaded(rel, r)
+        }));
+    }
+
+    fn update_result(&mut self, r: UpdResult) -> Option<(String, u32)> {
+        self.update_idle();
+        match r {
+            UpdResult::Checked(Err(e)) => {
+                self.append_log(&format!("检查更新失败：{e}"));
+                self.upd_manual.then(|| (format!("检查更新失败：\n{e}"), MB_ICONERROR))
+            }
+            UpdResult::Checked(Ok(rel)) => {
+                if is_newer(&rel.tag, CURRENT) {
+                    self.append_log(&format!("发现新版本 {}（当前 {CURRENT}）", rel.tag));
+                    set_text(self.c.update, &format!("更新到 {}", rel.tag));
+                    self.ask_update = Some(rel);
+                    None
+                } else {
+                    self.append_log(&format!("已是最新版本（当前 {CURRENT}，最新发布 {}）", rel.tag));
+                    self.upd_manual.then(|| (format!("已是最新版本。\n当前 {CURRENT}，最新发布 {}。", rel.tag), MB_ICONINFORMATION))
+                }
+            }
+            UpdResult::Downloaded(_, Err(e)) => {
+                self.append_log(&format!("更新失败：{e}"));
+                Some((format!("更新失败：\n{e}"), MB_ICONERROR))
+            }
+            UpdResult::Downloaded(rel, Ok(dir)) => self.apply_update(&rel, &dir),
+        }
+    }
+
+    /// 停止引擎，替换文件，重启服务，打开新版界面并关闭自己。
+    fn apply_update(&mut self, rel: &Release, dir: &std::path::Path) -> Option<(String, u32)> {
+        self.stop();
+        let sh = self.shared.clone();
+        let n = match updater::install_files(dir, &exe_dir(), &|s| sh.log(s)) {
+            Ok(n) => n,
+            Err(e) => {
+                self.drain_logs();
+                self.append_log(&format!("更新失败：{e}"));
+                return Some((format!("更新失败：\n{e}\n\n已替换的文件会在下次启动时恢复为新版本，也可以到发布页手动下载：\n{}", rel.page()), MB_ICONERROR));
+            }
+        };
+        self.drain_logs();
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(dir));
+        if n == 0 {
+            return Some(("文件已经是最新的，无需替换。".into(), MB_ICONINFORMATION));
+        }
+        if service::query(SERVICE) == Ok(SvcState::Running) {
+            match service::restart(SERVICE) {
+                Ok(()) => self.append_log("服务已重启，正在使用新版本。"),
+                Err(e) => self.append_log(&format!("重启服务失败：{e}。请在“卸载服务”后重新安装")),
+            }
+        }
+        self.save_text();
+        match std::process::Command::new(exe_dir().join("no_vpn_gui.exe")).spawn() {
+            Ok(_) => {
+                unsafe { PostMessageW(self.hwnd, WM_CLOSE, 0, 0) };
+                None
+            }
+            Err(e) => Some((format!("已更新到 {}，但无法自动重新打开界面（{e}）。请手动启动 no_vpn_gui.exe。", rel.tag), MB_ICONINFORMATION)),
+        }
+    }
+
+    fn open_url(&self, url: &str) {
+        let op = wide("open");
+        let u = wide(url);
+        unsafe { ShellExecuteW(self.hwnd, op.as_ptr(), u.as_ptr(), null(), null(), SW_SHOWNORMAL) };
     }
 
     fn refresh_service(&mut self) {
@@ -493,6 +622,7 @@ impl App {
             ID_INSTALL => return self.install(),
             ID_UNINSTALL => return self.uninstall(),
             ID_CLEAR => set_text(self.c.log, ""),
+            ID_UPDATE => self.check_update(true),
             ID_FOLDER => {
                 let op = wide("open");
                 let dir = wide(&exe_dir().to_string_lossy());
@@ -570,6 +700,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_TIMER => {
             let p = with_app(|a| a.timer()).flatten();
             show(hwnd, p);
+            if let Some(rel) = with_app(|a| a.ask_update.take()).flatten() {
+                let q = format!(
+                    "发现新版本 {}（当前 {CURRENT}）。\n\n“是”：下载并自动更新。会先停止界面里正在运行的实例，替换程序文件，重启已安装的服务，然后重新打开界面。\n“否”：打开发布页查看更新内容。\n“取消”：暂不更新。",
+                    rel.tag
+                );
+                match message_box(hwnd, &q, MB_YESNOCANCEL | MB_ICONQUESTION) {
+                    IDYES => {
+                        with_app(|a| a.begin_download(rel));
+                    }
+                    IDNO => {
+                        with_app(|a| a.open_url(&rel.page()));
+                    }
+                    _ => {}
+                }
+            }
+            0
+        }
+        WM_NOTIFY => {
+            let n = unsafe { &*(l as *const NMHDR) };
+            if n.idFrom == ID_LINK && (n.code == NM_CLICK || n.code == NM_RETURN) {
+                with_app(|a| a.open_url(REPO_URL));
+            }
             0
         }
         WM_CLOSE => {
@@ -598,6 +750,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 pub fn main() {
     // relative paths in the arguments (hostlists, autohostlist) live next to the program
     let _ = std::env::set_current_dir(exe_dir());
+    let icc = INITCOMMONCONTROLSEX { dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LINK_CLASS | ICC_STANDARD_CLASSES };
+    unsafe { InitCommonControlsEx(&icc) };
     let class = wide("NO_VPN_GUI");
     let title = wide("NO_VPN");
     unsafe {

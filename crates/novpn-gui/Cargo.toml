@@ -16,5 +16,8 @@ novpn-core.workspace = true
 novpn-win.workspace = true
 novpn-cli = { path = "../novpn-cli" }
 
+[target.'cfg(windows)'.dependencies]
+sha2 = { version = "0.11.0", default-features = false }
+
 [build-dependencies]
 embed-manifest = "1.5"

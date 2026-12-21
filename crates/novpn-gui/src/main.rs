@@ -4,9 +4,13 @@
 
 #[cfg_attr(not(windows), allow(dead_code))]
 mod presets;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod update;
 
 #[cfg(windows)]
 mod app;
+#[cfg(windows)]
+mod updater;
 #[cfg(windows)]
 mod win32;
 
