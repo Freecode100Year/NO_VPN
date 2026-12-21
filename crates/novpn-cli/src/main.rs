@@ -29,6 +29,9 @@ const HELP: &str = r#"NO_VPN —— Windows 报文级 DPI 对抗工具（基于 
   --help                    显示本帮助
   --version                 显示版本
   --dry-run                 只检查参数，不启动捕获
+  --install-service[=服务名]  把本次的其余参数安装为开机自启的 Windows 服务（默认名 no_vpn）
+                            并立即启动；日志写到 no_vpn.exe 同目录的 服务名-service.log
+  --uninstall-service[=服务名]  停止并删除服务
   --debug=0|1|@文件         调试日志（1 = 输出到终端）
   --comment=任意文本        注释，被忽略
   --ctrack-timeouts=S:E:F[:U]  连接跟踪超时（秒），默认 60:300:60:60
@@ -88,28 +91,69 @@ WinDivert 过滤器（决定哪些包进入用户态）：
 需要：管理员权限；WinDivert 2.2.x 的 WinDivert.dll 与 WinDivert64.sys 放在 no_vpn.exe 同目录。
 "#;
 
+/// Debug lines go to the --debug target; info lines go to the console, or in
+/// service mode (no console) to the service log file.
 struct Logger {
-    target: DebugTarget,
-    file: Option<File>,
+    debug_stderr: bool,
+    debug_file: Option<File>,
+    info_file: Option<File>,
 }
 
 impl Logger {
     fn new(t: &DebugTarget) -> Result<Logger, String> {
-        let file = match t {
-            DebugTarget::File(p) => Some(OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("无法打开日志文件 {}：{e}", p.display()))?),
+        let debug_file = match t {
+            DebugTarget::File(p) => Some(open_append(p)?),
             _ => None,
         };
-        Ok(Logger { target: t.clone(), file })
+        Ok(Logger { debug_stderr: *t == DebugTarget::Stderr, debug_file, info_file: None })
+    }
+    /// Service mode: info lines (and --debug=1 lines) go to `path`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn redirect_info(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.info_file = Some(open_append(path)?);
+        Ok(())
     }
     fn line(&mut self, s: &str) {
-        match (&self.target, &mut self.file) {
-            (DebugTarget::Stderr, _) => eprintln!("{s}"),
-            (DebugTarget::File(_), Some(f)) => {
-                let _ = writeln!(f, "{s}");
+        if let Some(f) = &mut self.debug_file {
+            let _ = writeln!(f, "{s}");
+        } else if self.debug_stderr {
+            match &mut self.info_file {
+                Some(f) => {
+                    let _ = writeln!(f, "{s}");
+                }
+                None => eprintln!("{s}"),
             }
-            _ => {}
         }
     }
+    fn info(&mut self, s: &str) {
+        match &mut self.info_file {
+            Some(f) => {
+                let _ = writeln!(f, "{} {s}", timestamp());
+            }
+            None => eprintln!("{s}"),
+        }
+    }
+}
+
+fn open_append(p: &std::path::Path) -> Result<File, String> {
+    OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("无法打开日志文件 {}：{e}", p.display()))
+}
+
+/// UTC "YYYY-MM-DD HH:MM:SS" without a date library.
+fn timestamp() -> String {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, rem) = ((t / 86400) as i64, t % 86400);
+    // civil from days (H. Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z", rem / 3600, rem / 60 % 60, rem % 60)
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -119,13 +163,12 @@ fn append_line(path: &str, host: &str) -> std::io::Result<()> {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn handle_event(e: &Event, log: &mut dyn FnMut(&str)) {
+fn handle_event(e: &Event, log: &mut Logger) {
     match e {
         Event::AutoHostAdded { profile, file, host } => {
-            eprintln!("自动列表：profile {} 添加 {host} → {file}", profile + 1);
+            log.info(&format!("自动列表：profile {} 添加 {host} → {file}", profile + 1));
             if let Err(err) = append_line(file, host) {
-                log(&format!("写入自动列表 {file} 失败：{err}"));
-                eprintln!("写入自动列表 {file} 失败：{err}");
+                log.info(&format!("写入自动列表 {file} 失败：{err}"));
             }
         }
     }
@@ -181,37 +224,101 @@ fn run_replay(cfg: Config, log: &mut Logger) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn run_capture(cfg: Config, filter: String, log: &mut Logger) -> Result<(), String> {
-    use novpn_win::divert::{Divert, InstanceLock, QueueParams, install_ctrl_handler};
+fn run_capture(cfg: Config, filter: String, log: Logger, quit: &'static std::sync::atomic::AtomicBool) -> Result<(), String> {
+    use std::cell::RefCell;
+
+    use novpn_win::divert::{Divert, InstanceLock, QueueParams};
     use novpn_win::ffi::exe_dir;
     use novpn_win::run::{Hooks, run};
 
-    let quit = install_ctrl_handler();
+    let log = RefCell::new(log);
     let _lock = if cfg.dup_check { Some(InstanceLock::acquire(&filter).map_err(|e| e.to_string())?) } else { None };
     let queue = QueueParams { length: cfg.queue.0, time_ms: cfg.queue.1, size: cfg.queue.2 };
     let mut divert = Divert::open(&exe_dir(), &filter, cfg.wf.priority, queue, quit).map_err(|e| e.to_string())?;
     let (ma, mi) = divert.version();
-    eprintln!("WinDivert 驱动 {ma}.{mi} 已打开，开始工作。按 Ctrl+C 退出。");
+    let how = if cfg.service.run { "服务停止时退出" } else { "按 Ctrl+C 退出" };
+    log.borrow_mut().info(&format!("WinDivert 驱动 {ma}.{mi} 已打开，开始工作。{how}。"));
     let mut engine = Engine::new(cfg.strategy, cfg.engine);
     let t0 = std::time::Instant::now();
     let now = move || t0.elapsed().as_millis() as u64;
-    let mut logf = |s: &str| log.line(s);
-    let mut ev_log: Vec<String> = Vec::new();
-    let st = run(&mut divert, &mut engine, quit, Hooks { now_ms: &now, event: &mut |e| handle_event(e, &mut |s| ev_log.push(s.to_string())), log: &mut logf }).map_err(|e| e.to_string())?;
-    for l in ev_log {
-        log.line(&l);
-    }
-    eprintln!("已退出。捕获 {} 个包，生成 {} 个，替换/丢弃 {} 个，发送失败 {} 次。", st.captured, st.generated, st.dropped, st.send_errors);
+    let st = run(&mut divert, &mut engine, quit, Hooks { now_ms: &now, event: &mut |e| handle_event(e, &mut log.borrow_mut()), log: &mut |s| log.borrow_mut().line(s) })
+        .map_err(|e| e.to_string())?;
+    log.borrow_mut().info(&format!("已退出。捕获 {} 个包，生成 {} 个，替换/丢弃 {} 个，发送失败 {} 次。", st.captured, st.generated, st.dropped, st.send_errors));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn service_log_path(name: &str) -> std::path::PathBuf {
+    novpn_win::ffi::exe_dir().join(format!("{name}-service.log"))
+}
+
+#[cfg(windows)]
+fn run_service(cfg: Config, filter: String, mut log: Logger) -> Result<(), String> {
+    let name = cfg.service.name.clone().unwrap_or_else(|| "no_vpn".into());
+    let svc_name = name.clone();
+    let path = service_log_path(&name);
+    log.redirect_info(&path)?;
+    log.info(&format!("NO_VPN {VERSION} 以服务 {name} 启动，工作目录 {}", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()));
+    let body: novpn_win::service::ServiceBody = Box::new(move |quit| {
+        let mut errlog = Logger { debug_stderr: false, debug_file: None, info_file: open_append(&service_log_path(&name)).ok() };
+        let r = run_capture(cfg, filter, log, quit);
+        if let Err(e) = &r {
+            errlog.info(&format!("错误：{e}"));
+        }
+        r
+    });
+    novpn_win::service::run_as_service(&svc_name, body)
+}
+
+/// Arguments for the service command line: the user's own arguments without
+/// --install-service, run from the current directory so relative paths still work.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn service_args(raw: &[String]) -> Result<Vec<String>, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("无法获取当前目录：{e}"))?;
+    let mut out = vec![format!("--workdir={}", cwd.display())];
+    out.extend(raw.iter().filter(|a| !a.starts_with("--install-service") && !a.starts_with("--workdir=")).cloned());
+    Ok(out)
+}
+
+#[cfg(windows)]
+fn install_service(name: &str, raw: &[String]) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("无法获取程序路径：{e}"))?;
+    novpn_win::service::install(name, &exe, &service_args(raw)?).map_err(|e| e.to_string())?;
+    println!("服务 {name} 已安装并启动，开机自动运行。");
+    println!("日志：{}", service_log_path(name).display());
+    println!("卸载：no_vpn --uninstall-service{}", if name == "no_vpn" { String::new() } else { format!("={name}") });
+    Ok(())
+}
+
+#[cfg(windows)]
+fn uninstall_service(name: &str) -> Result<(), String> {
+    novpn_win::service::uninstall(name).map_err(|e| e.to_string())?;
+    println!("服务 {name} 已停止并删除。");
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn run_capture(_cfg: Config, _filter: String, _log: &mut Logger) -> Result<(), String> {
+fn run_capture(_cfg: Config, _filter: String, _log: Logger, _quit: &'static std::sync::atomic::AtomicBool) -> Result<(), String> {
     Err("NO_VPN 只能在 Windows 上捕获流量。在其它系统上可以使用 --dry-run、--wf-save 或 --replay-pcap。".into())
 }
 
+#[cfg(not(windows))]
+fn install_service(_name: &str, _raw: &[String]) -> Result<(), String> {
+    Err("Windows 服务只能在 Windows 上安装和运行。".into())
+}
+
+#[cfg(not(windows))]
+fn uninstall_service(_name: &str) -> Result<(), String> {
+    install_service("", &[])
+}
+
 fn real_main() -> Result<(), String> {
-    let args = config::expand_args(std::env::args().skip(1).collect())?;
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    // the working directory must be set before @config files are read
+    if let Some(dir) = raw.iter().find_map(|a| a.strip_prefix("--workdir=")) {
+        std::env::set_current_dir(dir).map_err(|e| format!("--workdir：无法进入 {dir}：{e}"))?;
+    }
+    let args = config::expand_args(raw.clone())?;
     let cfg = config::parse(&args)?;
     if cfg.help || args.is_empty() {
         print!("{HELP}");
@@ -221,13 +328,16 @@ fn real_main() -> Result<(), String> {
         println!("NO_VPN {VERSION}");
         return Ok(());
     }
-    for n in &cfg.notices {
-        eprintln!("提示：{n}");
-    }
-    if cfg.strategy.profiles.iter().all(|p| p.instances.is_empty()) {
-        eprintln!("提示：没有任何 --lua-desync 动作，所有流量将原样放行");
+    if let Some(name) = &cfg.service.uninstall {
+        return uninstall_service(name);
     }
     let mut log = Logger::new(&cfg.debug)?;
+    for n in &cfg.notices {
+        log.info(&format!("提示：{n}"));
+    }
+    if cfg.strategy.profiles.iter().all(|p| p.instances.is_empty()) {
+        log.info("提示：没有任何 --lua-desync 动作，所有流量将原样放行");
+    }
     if cfg.replay.input.is_some() {
         return run_replay(cfg, &mut log);
     }
@@ -243,7 +353,22 @@ fn real_main() -> Result<(), String> {
         println!("参数检查通过。");
         return Ok(());
     }
-    run_capture(cfg, filter, &mut log)
+    if let Some(name) = cfg.service.install.clone() {
+        return install_service(&name, &raw);
+    }
+    #[cfg(windows)]
+    {
+        if cfg.service.run {
+            return run_service(cfg, filter, log);
+        }
+        let quit = novpn_win::divert::install_ctrl_handler();
+        run_capture(cfg, filter, log, quit)
+    }
+    #[cfg(not(windows))]
+    {
+        static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        run_capture(cfg, filter, log, &NEVER)
+    }
 }
 
 fn main() -> ExitCode {
@@ -257,5 +382,25 @@ fn main() -> ExitCode {
             novpn_win::divert::pause_if_own_console();
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_args_keep_user_args() {
+        let raw: Vec<String> = ["--install-service=x", "@cfg.conf", "--workdir=old", "--wf-tcp-out=443"].iter().map(|s| s.to_string()).collect();
+        let a = service_args(&raw).unwrap();
+        assert!(a[0].starts_with("--workdir="));
+        assert_eq!(&a[1..], ["@cfg.conf", "--wf-tcp-out=443"]);
+    }
+
+    #[test]
+    fn timestamp_format() {
+        let t = timestamp();
+        assert_eq!(t.len(), 20);
+        assert!(t.starts_with("20") && t.ends_with('Z'));
     }
 }

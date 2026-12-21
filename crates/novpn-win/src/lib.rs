@@ -6,6 +6,7 @@
 //! WinDivert handle are Windows specific.
 
 pub mod addr;
+pub mod cmdline;
 pub mod errors;
 pub mod filter;
 pub mod run;
@@ -14,3 +15,5 @@ pub mod run;
 pub mod divert;
 #[cfg(windows)]
 pub mod ffi;
+#[cfg(windows)]
+pub mod service;

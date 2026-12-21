@@ -5,7 +5,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::addr::WinDivertAddress;
-use crate::errors::{ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING, ERROR_NO_DATA, WinError};
+use crate::errors::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING, ERROR_NO_DATA, WinError};
 use crate::ffi::*;
 use crate::run::{PacketIo, Recv};
 
@@ -267,9 +267,17 @@ impl InstanceLock {
         }
         let name = wide(&format!("Global\\no_vpn_filter_{h:08x}"));
         let m = unsafe { CreateMutexW(std::ptr::null(), 1, name.as_ptr()) };
-        if !m.is_null() && last_error() == ERROR_ALREADY_EXISTS {
-            unsafe { CloseHandle(m) };
-            return Err(WinError::Other("已有一个使用相同过滤器的 NO_VPN 在运行。".into()));
+        let err = last_error();
+        // A mutex created by the service (LocalSystem) cannot be opened by an
+        // administrator: ERROR_ACCESS_DENIED also means "already running".
+        if (!m.is_null() && err == ERROR_ALREADY_EXISTS) || (m.is_null() && err == ERROR_ACCESS_DENIED) {
+            if !m.is_null() {
+                unsafe { CloseHandle(m) };
+            }
+            return Err(WinError::Other("已有一个使用相同过滤器的 NO_VPN 在运行（可能是已安装的服务）。如需同时运行，请加 --wf-dup-check=0".into()));
+        }
+        if m.is_null() {
+            return Err(WinError::Io { what: "CreateMutex", code: err });
         }
         Ok(InstanceLock(m))
     }

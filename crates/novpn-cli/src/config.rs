@@ -57,6 +57,8 @@ const OPTIONS: &[Opt] = opts![
     "wf-dup-check" Optional Global, "wf-save" Required Global,
     "wf-queue-length" Required Global, "wf-queue-time" Required Global, "wf-queue-size" Required Global,
     "replay-pcap" Required Global, "replay-out" Required Global, "replay-local" Required Global,
+    "install-service" Optional Global, "uninstall-service" Optional Global, "service" Flag Global, "service-name" Required Global,
+    "workdir" Required Global,
     "new" Optional Profile, "skip" Flag Profile, "name" Required Profile, "template" Optional Profile,
     "import" Required Profile, "cookie" Optional Profile,
     "filter-l3" Required Profile, "filter-tcp" Required Profile, "filter-udp" Required Profile, "filter-l7" Required Profile,
@@ -120,7 +122,25 @@ pub struct Config {
     pub help: bool,
     pub version: bool,
     pub replay: Replay,
+    pub service: ServiceOpts,
     pub notices: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct ServiceOpts {
+    /// Running under the service control manager.
+    pub run: bool,
+    pub name: Option<String>,
+    pub install: Option<String>,
+    pub uninstall: Option<String>,
+}
+
+fn service_name(v: Option<&str>) -> Result<String, String> {
+    let n = v.unwrap_or("no_vpn");
+    if n.is_empty() || n.len() > 200 || n.contains(['/', '\\']) {
+        return Err(format!("无效的服务名 '{n}'"));
+    }
+    Ok(n.to_string())
 }
 
 /// Split a config file into arguments: whitespace separated, "double" or 'single'
@@ -423,6 +443,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         help: false,
         version: false,
         replay: Replay::default(),
+        service: ServiceOpts::default(),
         notices: Vec::new(),
     };
     // blobs first: actions validate blob references while parsing
@@ -478,6 +499,12 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             "help" | "h" => cfg.help = true,
             "version" => cfg.version = true,
             "dry-run" => cfg.dry_run = true,
+            "service" => cfg.service.run = true,
+            "service-name" => cfg.service.name = Some(service_name(Some(s))?),
+            "install-service" => cfg.service.install = Some(service_name(val)?),
+            "uninstall-service" => cfg.service.uninstall = Some(service_name(val)?),
+            // handled before argument expansion (see main)
+            "workdir" => {}
             "comment" | "blob" => {}
             "debug" => {
                 cfg.debug = match val {
@@ -492,12 +519,15 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             "ctrack-timeouts" => cfg.engine.timeouts = Timeouts::parse(s)?,
             "ctrack-disable" => cfg.engine.ctrack = !bool01(n, val, true)?,
             "reasm-disable" => match val {
-                None => cfg.engine.reasm = false,
+                None => {
+                    cfg.engine.reasm = false;
+                    cfg.engine.reasm_quic = false;
+                }
                 Some(list) => {
                     for t in list.split(',') {
                         match t {
                             "tls_client_hello" => cfg.engine.reasm = false,
-                            "quic_initial" => {}
+                            "quic_initial" => cfg.engine.reasm_quic = false,
                             _ => return Err(format!("--reasm-disable：无效值 '{t}'（tls_client_hello、quic_initial）")),
                         }
                     }

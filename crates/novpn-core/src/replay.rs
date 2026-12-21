@@ -53,6 +53,8 @@ pub struct Output {
 pub struct EngineConfig {
     pub ctrack: bool,
     pub reasm: bool,
+    /// Reassemble QUIC ClientHellos spread over several Initial datagrams.
+    pub reasm_quic: bool,
     pub timeouts: Timeouts,
     pub debug: bool,
     /// Give up waiting for the rest of a split ClientHello after this long.
@@ -63,7 +65,7 @@ pub struct EngineConfig {
 
 impl Default for EngineConfig {
     fn default() -> Self {
-        EngineConfig { ctrack: true, reasm: true, timeouts: Timeouts::default(), debug: false, reasm_timeout_ms: 1000, reasm_max: 16384 + 5, seed: 0x5eed }
+        EngineConfig { ctrack: true, reasm: true, reasm_quic: true, timeouts: Timeouts::default(), debug: false, reasm_timeout_ms: 1000, reasm_max: 16384 + 5, seed: 0x5eed }
     }
 }
 
@@ -90,6 +92,9 @@ pub struct Engine {
     rng: Rng,
     /// Auto hostlist fail counters: (profile, host) -> (count, expires_ms).
     fails: HashMap<(usize, String), (u32, u64)>,
+    /// Flows with packets held for reassembly (avoids scanning all flows on every tick).
+    held: std::collections::HashSet<FlowKey>,
+    last_gc_ms: u64,
 }
 
 /// Hostname of a client packet; for QUIC the reassembled data is the bare ClientHello handshake.
@@ -170,7 +175,7 @@ impl Engine {
     pub fn new(strategy: Strategy, cfg: EngineConfig) -> Engine {
         let rng = Rng::new(cfg.seed);
         let flows = FlowTable::new(cfg.timeouts);
-        Engine { strategy, cfg, flows, rng, fails: HashMap::new() }
+        Engine { strategy, cfg, flows, rng, fails: HashMap::new(), held: Default::default(), last_gc_ms: 0 }
     }
 
     pub fn flow_count(&self) -> usize {
@@ -190,7 +195,14 @@ impl Engine {
         let l7 = if pkt.tcp().is_some() { proto::detect_tcp(&pkt.payload) } else { proto::detect_udp(&pkt.payload) };
         let tracked = if self.cfg.ctrack { self.flows.feed(&pkt, meta.outbound, meta.now_ms) } else { None };
         match tracked {
-            Some((key, from_server)) => self.process_tracked(raw, pkt, meta, key, from_server, l7, &mut o),
+            Some((key, from_server)) => {
+                self.process_tracked(raw, pkt, meta, key, from_server, l7, &mut o);
+                if self.flows.get(&key).is_some_and(|f| f.reasm.is_some()) {
+                    self.held.insert(key);
+                } else {
+                    self.held.remove(&key);
+                }
+            }
             None => self.run(None, false, Orig::Current, pkt, meta, l7, None, None, None, &mut o),
         }
         o
@@ -199,7 +211,8 @@ impl Engine {
     /// Periodic housekeeping: flush stale reassemblies, expire flows.
     pub fn tick(&mut self, now_ms: u64) -> Output {
         let mut o = Output::default();
-        for k in self.flows.keys_with_reasm() {
+        let keys: Vec<FlowKey> = self.held.iter().copied().collect();
+        for k in keys {
             let stale = self.flows.get(&k).and_then(|f| f.reasm.as_ref()).is_some_and(|r| now_ms.saturating_sub(r.started_ms) > self.cfg.reasm_timeout_ms);
             if stale {
                 let r = self.flows.get_mut(&k).and_then(|f| f.reasm.take());
@@ -207,9 +220,20 @@ impl Engine {
                     self.dlog(&mut o, || "reasm: timeout, releasing held packets".into());
                     self.finish_reasm(Some(k), r, false, now_ms, &mut o);
                 }
+                self.held.remove(&k);
+            } else if self.flows.get(&k).is_none_or(|f| f.reasm.is_none()) {
+                self.held.remove(&k);
             }
         }
+        // expiring flows needs a full scan: at most once per second
+        if now_ms.saturating_sub(self.last_gc_ms) < 1000 {
+            return o;
+        }
+        self.last_gc_ms = now_ms;
+        // fails counters expire too
+        self.fails.retain(|_, (_, exp)| *exp >= now_ms);
         for f in self.flows.gc(now_ms) {
+            self.held.remove(&f.key);
             if let Some(r) = f.reasm {
                 self.finish_reasm(None, r, false, now_ms, &mut o);
             }
@@ -225,7 +249,7 @@ impl Engine {
 
     #[allow(clippy::too_many_arguments)]
     fn process_tracked(&mut self, raw: &[u8], pkt: Packet, meta: Meta, key: FlowKey, from_server: bool, l7: L7Payload, o: &mut Output) {
-        let reasm_cfg = (self.cfg.reasm, self.cfg.reasm_max);
+        let reasm_cfg = (self.cfg.reasm, self.cfg.reasm_max, self.cfg.reasm_quic);
         let flow = self.flows.get_mut(&key).expect("flow just fed");
         let counters = flow.sender(from_server).counters();
         // continue a QUIC reassembly
@@ -289,7 +313,7 @@ impl Engine {
                 }
             }
         }
-        if !from_server && reasm_cfg.0 && !flow.reasm_done && l7 == L7Payload::QuicInitial && pkt.udp().is_some() {
+        if !from_server && reasm_cfg.2 && !flow.reasm_done && l7 == L7Payload::QuicInitial && pkt.udp().is_some() {
             flow.reasm_done = true;
             let mut asm = crate::proto::quic::CryptoAsm::default();
             if asm.add_datagram(&pkt.payload) && asm.client_hello().is_none() {
