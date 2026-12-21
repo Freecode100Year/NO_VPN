@@ -92,6 +92,14 @@ pub struct Engine {
     fails: HashMap<(usize, String), (u32, u64)>,
 }
 
+/// Hostname of a client packet; for QUIC the reassembled data is the bare ClientHello handshake.
+fn host_of(l7: L7Payload, reasm: Option<&[u8]>, payload: &[u8]) -> Option<String> {
+    match (l7, reasm) {
+        (L7Payload::QuicInitial, Some(ch)) => tls::extract_host_from_handshake(ch, false).filter(|h| !h.is_empty()),
+        _ => proto::extract_host(l7, reasm.unwrap_or(payload)),
+    }
+}
+
 fn hostlist_ok(p: &Profile, host: &str) -> bool {
     if p.hostlist_exclude.matches(host) {
         return false;
@@ -220,7 +228,27 @@ impl Engine {
         let reasm_cfg = (self.cfg.reasm, self.cfg.reasm_max);
         let flow = self.flows.get_mut(&key).expect("flow just fed");
         let counters = flow.sender(from_server).counters();
-        // continue a reassembly
+        // continue a QUIC reassembly
+        if !from_server && flow.reasm.as_ref().is_some_and(|r| r.quic.is_some()) {
+            let r = flow.reasm.as_mut().unwrap();
+            let asm = r.quic.as_mut().unwrap();
+            if r.pieces.len() < 8 && l7 == L7Payload::QuicInitial && asm.add_datagram(&pkt.payload) {
+                let ch = asm.client_hello();
+                r.pieces.push(HeldPacket { raw: raw.to_vec(), pkt, outbound: meta.outbound, counters, ifidx: meta.ifidx, subifidx: meta.subifidx });
+                if let Some(ch) = ch {
+                    let mut r = flow.reasm.take().unwrap();
+                    r.data = ch;
+                    self.dlog(o, || format!("reasm: QUIC ClientHello complete, {} bytes in {} datagrams", r.data.len(), r.pieces.len()));
+                    self.finish_reasm(Some(key), r, true, meta.now_ms, o);
+                }
+                return;
+            }
+            let r = flow.reasm.take().unwrap();
+            self.dlog(o, || "reasm: QUIC CRYPTO stream incomplete, releasing held datagrams".into());
+            self.finish_reasm(Some(key), r, false, meta.now_ms, o);
+        }
+        let flow = self.flows.get_mut(&key).expect("flow");
+        // continue a TCP reassembly
         if !from_server && flow.reasm.is_some() && !pkt.payload.is_empty() {
             let seq = pkt.tcp().map_or(0, |t| t.seq);
             let r = flow.reasm.as_mut().unwrap();
@@ -254,10 +282,27 @@ impl Engine {
                         next_seq,
                         started_ms: meta.now_ms,
                         pieces: vec![HeldPacket { raw: raw.to_vec(), pkt, outbound: meta.outbound, counters, ifidx: meta.ifidx, subifidx: meta.subifidx }],
+                        quic: None,
                     });
                     self.dlog(o, || format!("reasm: TLS ClientHello needs {need} bytes, holding first segment"));
                     return;
                 }
+            }
+        }
+        if !from_server && reasm_cfg.0 && !flow.reasm_done && l7 == L7Payload::QuicInitial && pkt.udp().is_some() {
+            flow.reasm_done = true;
+            let mut asm = crate::proto::quic::CryptoAsm::default();
+            if asm.add_datagram(&pkt.payload) && asm.client_hello().is_none() {
+                flow.reasm = Some(Reasm {
+                    data: Vec::new(),
+                    need: 0,
+                    next_seq: 0,
+                    started_ms: meta.now_ms,
+                    pieces: vec![HeldPacket { raw: raw.to_vec(), pkt, outbound: meta.outbound, counters, ifidx: meta.ifidx, subifidx: meta.subifidx }],
+                    quic: Some(asm),
+                });
+                self.dlog(o, || "reasm: QUIC ClientHello spans several Initial datagrams, holding".into());
+                return;
             }
         }
         self.run(Some(key), from_server, Orig::Current, pkt, meta, l7, None, None, Some(counters), o);
@@ -266,12 +311,21 @@ impl Engine {
     fn finish_reasm(&mut self, key: Option<FlowKey>, r: Reasm, complete: bool, now: u64, o: &mut Output) {
         let n = r.pieces.len();
         let data = r.data;
+        let quic = r.quic.is_some();
         for (i, h) in r.pieces.into_iter().enumerate() {
             let meta = Meta { outbound: h.outbound, now_ms: now, ifidx: h.ifidx, subifidx: h.subifidx };
-            let l7 = if complete { L7Payload::TlsClientHello } else { proto::detect_tcp(&h.pkt.payload) };
+            let l7 = match (complete, quic) {
+                (true, false) => L7Payload::TlsClientHello,
+                (true, true) => L7Payload::QuicInitial,
+                (false, false) => proto::detect_tcp(&h.pkt.payload),
+                (false, true) => proto::detect_udp(&h.pkt.payload),
+            };
             let (reasm, replay) = if complete { (Some(data.as_slice()), Some(ReplayInfo { piece: i + 1, count: n })) } else { (None, None) };
             let key = key.filter(|k| self.flows.get(k).is_some());
-            self.run(key, false, Orig::Held(&h.raw), h.pkt, meta, l7, reasm, replay, Some(h.counters), o);
+            // Captured outbound packets may carry offloaded (not yet computed)
+            // checksums; held packets are re-sent as generated ones, so rebuild them.
+            let bytes = h.pkt.build(&BuildOpts::default()).unwrap_or(h.raw);
+            self.run(key, false, Orig::Held(&bytes), h.pkt, meta, l7, reasm, replay, Some(h.counters), o);
         }
     }
 
@@ -456,7 +510,7 @@ impl Engine {
             Orig::Current => o.out.push(Out::Reinject),
             Orig::Held(b) => o.out.push(Out::Send { data: b.to_vec(), outbound: meta.outbound, ifidx: meta.ifidx, subifidx: meta.subifidx }),
         };
-        let host = if from_server { None } else { proto::extract_host(l7, reasm.unwrap_or(&pkt.payload)) };
+        let host = if from_server { None } else { host_of(l7, reasm, &pkt.payload) };
         let pi = match key {
             Some(k) => self.flow_update(k, from_server, &pkt, l7, host, meta, o),
             None => {
@@ -483,7 +537,7 @@ impl Engine {
         let strategy = &self.strategy;
         let profile = &strategy.profiles[pi];
         let mut flow = key.and_then(|k| self.flows.get_mut(&k));
-        let hostname = flow.as_ref().and_then(|f| f.hostname.clone()).or_else(|| if from_server { None } else { proto::extract_host(l7, reasm.unwrap_or(&pkt.payload)) });
+        let hostname = flow.as_ref().and_then(|f| f.hostname.clone()).or_else(|| if from_server { None } else { host_of(l7, reasm, &pkt.payload) });
         if profile.instances.is_empty() || !profile_acts(profile, hostname.as_deref()) {
             emit_orig(o);
             return;

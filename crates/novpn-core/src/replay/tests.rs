@@ -2,7 +2,7 @@ use super::*;
 use crate::filter::range::Range;
 use crate::filter::{PayloadSet, PortFilter};
 use crate::packet::testpkt::tcp4;
-use crate::packet::{TCP_KIND_MSS, TH_ACK, TH_PUSH, TH_SYN, TcpOpt, reverse};
+use crate::packet::{L4, TCP_KIND_MSS, TH_ACK, TH_PUSH, TH_SYN, TcpOpt, reverse};
 use crate::strategy::{AutoHostlist, Instance, Profile, parse_desync};
 
 const KYBER: &[u8] = include_bytes!("../../testdata/tls_clienthello_vk_com_kyber.bin");
@@ -270,4 +270,85 @@ fn replay_all_helper() {
     let pk = vec![(raw(&tcp4(GOOGLE, TH_ACK, 1, 1)), out(true, 0))];
     let r = replay_all(strategy(&["multidisorder:pos=2"]), EngineConfig::default(), &pk);
     assert_eq!(r[0].len(), 2);
+}
+
+fn udp_quic(payload: &[u8]) -> Packet {
+    let mut p = crate::packet::testpkt::udp4(payload);
+    if let L4::Udp(u) = &mut p.l4 {
+        u.dport = 443;
+    }
+    p
+}
+
+fn quic_strategy() -> Strategy {
+    let mut s = Strategy::default();
+    let blobs = s.blobs.clone();
+    let mut p = Profile::default();
+    p.udp.parse_add("443").unwrap();
+    p.hostlist.add_csv("vk.com,google.com");
+    p.instances.push(inst("fake:blob=fake_default_quic:repeats=2", &blobs));
+    s.profiles.push(p);
+    s
+}
+
+#[test]
+fn quic_single_initial_matches_hostlist() {
+    let init = include_bytes!("../../testdata/quic_initial_www_google_com.bin");
+    let mut e = Engine::new(quic_strategy(), EngineConfig::default());
+    let o = e.process(&raw(&udp_quic(init)), out(true, 0)).out;
+    // 2 fakes + original
+    assert_eq!(o.len(), 3);
+    assert_eq!(o[2], Out::Reinject);
+    let k = FlowKey::of(&udp_quic(init)).unwrap();
+    assert_eq!(e.flows.get(&k).unwrap().hostname.as_deref(), Some("www.google.com"));
+}
+
+#[test]
+fn quic_kyber_initial_reassembled_across_datagrams() {
+    use crate::proto::quic::{crypto_frame, encrypt_initial};
+    let rec = include_bytes!("../../testdata/tls_clienthello_vk_com_kyber.bin");
+    let hs = &rec[5..];
+    let dcid = [9u8; 8];
+    // out of order inside the stream, as Chrome does
+    let d1 = encrypt_initial(&dcid, 0, &crypto_frame(900, &hs[900..]));
+    let d2 = encrypt_initial(&dcid, 1, &crypto_frame(0, &hs[..900]));
+    let mut e = Engine::new(quic_strategy(), EngineConfig::default());
+    let p1 = raw(&udp_quic(&d1));
+    let p2 = raw(&udp_quic(&d2));
+    assert!(e.process(&p1, out(true, 0)).out.is_empty());
+    let o = e.process(&p2, out(true, 1)).out;
+    let k = FlowKey::of(&udp_quic(&d1)).unwrap();
+    assert_eq!(e.flows.get(&k).unwrap().hostname.as_deref(), Some("vk.com"));
+    // fakes before the first held datagram, then both originals in order
+    assert_eq!(o.len(), 4);
+    assert!(matches!(&o[2], Out::Send { data, .. } if *data == p1));
+    assert!(matches!(&o[3], Out::Send { data, .. } if *data == p2));
+    // a later Initial (e.g. ACK only) is not held again
+    assert!(!e.process(&p1, out(true, 2)).out.is_empty());
+}
+
+#[test]
+fn quic_incomplete_released_on_timeout() {
+    use crate::proto::quic::{crypto_frame, encrypt_initial};
+    let rec = include_bytes!("../../testdata/tls_clienthello_vk_com_kyber.bin");
+    let d1 = encrypt_initial(&[7u8; 8], 0, &crypto_frame(0, &rec[5..905]));
+    let mut e = Engine::new(quic_strategy(), EngineConfig::default());
+    let p1 = raw(&udp_quic(&d1));
+    assert!(e.process(&p1, out(true, 0)).out.is_empty());
+    let o = e.tick(5000).out;
+    assert!(o.iter().any(|x| matches!(x, Out::Send { data, .. } if *data == p1)));
+}
+
+#[test]
+fn held_packets_get_valid_checksums() {
+    let mut e = Engine::new(strategy(&["pass"]), EngineConfig::default());
+    handshake(&mut e, 1460);
+    let mut b1 = raw(&tcp4(&KYBER[..1000], TH_ACK, 1000, 5001));
+    // simulate checksum offload: TCP checksum not filled in yet
+    b1[36] = 0;
+    b1[37] = 0;
+    assert!(e.process(&b1, out(true, 2)).out.is_empty());
+    let o = e.process(&raw(&tcp4(&KYBER[1000..], TH_ACK, 2000, 5001)), out(true, 3)).out;
+    let Out::Send { data, .. } = &o[0] else { panic!() };
+    assert!(crate::packet::l4_checksum_ok(data));
 }

@@ -85,6 +85,8 @@ pub struct Reasm {
     pub next_seq: u32,
     pub started_ms: u64,
     pub pieces: Vec<HeldPacket>,
+    /// QUIC Initial CRYPTO stream reassembly (None = TLS over TCP).
+    pub quic: Option<crate::proto::quic::CryptoAsm>,
 }
 
 /// A packet withheld from the network until reassembly completes.

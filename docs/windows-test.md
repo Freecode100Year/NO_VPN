@@ -18,3 +18,10 @@
 `multisplit`、`multidisorder`、`multisplit:seqovl`、`fake:badsum`、`fake:ip_ttl=1`、`fake:ip_autottl`、`fakedsplit`、`hostfakesplit`、`fake:tcp_md5`、`http_hostcase`+`http_methodeol`、`wssize`。
 
 注意：该虚拟机的出口在 2 跳处终结 TCP（服务器方向 TTL 为 62）。在这种网络里，TTL ≥ 3 的伪造包会被当成真实数据接收，导致连接失败。这是环境造成的，不是程序问题。在有代理、TUN 模式软件或用户态 NAT 的网络中，请用 `badsum`、`ip_ttl=1` 或 `ip_autottl` 一类不依赖远端丢包的伪造方式。
+
+### Edge 159（真实浏览器 ClientHello，含 ML-KEM，超过一个分段）
+
+| 项目 | 结果 |
+|---|---|
+| TCP：1739–1833 字节的 ClientHello 分 2 段到达 | 正确重组，`fake:badsum` + `multisplit` 生效，页面正常加载 |
+| QUIC：ClientHello 跨 2 个 Initial 数据报 | 解密并重组为 1699 字节，按 SNI 命中 `--hostlist-domains=google.com`，页面正常加载 |

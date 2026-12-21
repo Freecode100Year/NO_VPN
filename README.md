@@ -41,7 +41,8 @@ no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
 ```
 网卡 ─► WinDivert 过滤器（--wf-*，粗筛：只送端口匹配的包）
       ─► 连接跟踪（SYN 建立，统计每个方向的包数/字节/相对序号）
-      ─► 协议识别（TLS ClientHello / HTTP / QUIC），跨分段 ClientHello 自动重组
+      ─► 协议识别（TLS ClientHello / HTTP / QUIC），跨分段 ClientHello 自动重组；
+         QUIC Initial 自动解密，跨多个数据报的 ClientHello 也会重组，可按 SNI 匹配 hostlist
       ─► 选择 profile（端口、L7 协议、hostlist、ipset，按顺序第一个匹配）
       ─► 依次执行该 profile 的动作（payload 与 in/out-range 过滤）
       ─► 发送生成的报文 / 原样放行 / 丢弃原包
@@ -74,7 +75,6 @@ no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
 - 不运行 Lua，`--lua-init`、`--lua-gc`、`--writable` 会被忽略（并给出提示）。依赖 Lua 运行时的动作（`luaexec`、`circular`、`condition` 等）不支持。
 - 不支持按 WiFi 名称、网络位置、进程过滤，不支持服务器模式和 `udp2icmp`。
 - 列表文件不支持 gzip 压缩，请先解压。
-- QUIC：能识别 QUIC Initial 并发送伪造包，但目前不解密 Initial，所以无法按 QUIC 的 SNI 匹配 hostlist（计划中）。
 - 新增：`--replay-pcap` 离线回放，以及 WinDivert 队列参数 `--wf-queue-*`、`--reasm-timeout`。
 
 ## 常见问题（Windows 11）
@@ -112,7 +112,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 
 工程结构（依赖单向：cli → win → core）：
 
-- `crates/novpn-core`：纯计算，不做 I/O，没有任何依赖。包括报文解析与构造、TLS/HTTP/QUIC 识别、过滤器、连接跟踪、全部动作，以及 `replay` 引擎（输入一个报文，输出要发送的报文序列）。
+- `crates/novpn-core`：纯计算，不做 I/O。唯一的依赖是 RustCrypto（用于解密 QUIC Initial）。包括报文解析与构造、TLS/HTTP/QUIC 识别、过滤器、连接跟踪、全部动作，以及 `replay` 引擎（输入一个报文，输出要发送的报文序列）。
 - `crates/novpn-win`：WinDivert 过滤器字符串生成（与 winws2 逐字节一致）、`WINDIVERT_ADDRESS` 布局、收发循环，以及运行时加载 WinDivert.dll 的 FFI。
 - `crates/novpn-cli`：`no_vpn.exe`，负责参数解析、配置文件、列表加载、pcap 回放和 UAC 清单。
 

@@ -26,6 +26,10 @@ license and offer its source code (the official release page is enough).
 
 Full license text: [licenses/WinDivert-LGPLv3-GPLv2.txt](licenses/WinDivert-LGPLv3-GPLv2.txt).
 
+## RustCrypto — MIT OR Apache-2.0
+
+`aes`, `aes-gcm`, `hkdf`, `sha2` and their dependencies (<https://github.com/RustCrypto>), used to decrypt QUIC Initial packets.
+
 ## Build time only
 
 - `embed-manifest` (MIT OR Apache-2.0) — embeds the Windows application

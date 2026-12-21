@@ -147,6 +147,7 @@ pub fn extract_host(p: L7Payload, payload: &[u8]) -> Option<String> {
     match p {
         L7Payload::TlsClientHello => tls::extract_host(payload, true),
         L7Payload::HttpReq => http::extract_host(payload),
+        L7Payload::QuicInitial => quic::extract_host(payload),
         _ => None,
     }
     .filter(|h| !h.is_empty())
