@@ -1,0 +1,20 @@
+[package]
+name = "novpn-gui"
+description = "NO_VPN graphical front end (native Win32)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "no_vpn_gui"
+path = "src/main.rs"
+
+[dependencies]
+novpn-core.workspace = true
+novpn-win.workspace = true
+novpn-cli = { path = "../novpn-cli" }
+
+[build-dependencies]
+embed-manifest = "1.5"

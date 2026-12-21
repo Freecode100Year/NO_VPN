@@ -264,3 +264,45 @@ pub fn run_as_service(name: &str, body: ServiceBody) -> Result<(), String> {
     }
     RESULT.lock().unwrap().take().unwrap_or(Ok(()))
 }
+
+/// State of a service as the SCM reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvcState {
+    NotInstalled,
+    Stopped,
+    Starting,
+    Stopping,
+    Running,
+    Other(u32),
+}
+
+/// Query a service without needing administrator rights.
+pub fn query(name: &str) -> Result<SvcState, WinError> {
+    const SC_MANAGER_CONNECT: u32 = 1;
+    const SERVICE_QUERY_STATUS: u32 = 4;
+    let m = unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT) };
+    if m.is_null() {
+        return Err(WinError::Io { what: "OpenSCManager", code: last_error() });
+    }
+    let m = Sc(m);
+    let wname = wide(name);
+    let svc = unsafe { OpenServiceW(m.0, wname.as_ptr(), SERVICE_QUERY_STATUS) };
+    if svc.is_null() {
+        return match last_error() {
+            ERROR_SERVICE_DOES_NOT_EXIST => Ok(SvcState::NotInstalled),
+            code => Err(WinError::Io { what: "OpenService", code }),
+        };
+    }
+    let svc = Sc(svc);
+    let mut st = ServiceStatus::default();
+    if unsafe { QueryServiceStatus(svc.0, &mut st) } == 0 {
+        return Err(WinError::Io { what: "QueryServiceStatus", code: last_error() });
+    }
+    Ok(match st.current_state {
+        SERVICE_STOPPED => SvcState::Stopped,
+        SERVICE_START_PENDING => SvcState::Starting,
+        SERVICE_STOP_PENDING => SvcState::Stopping,
+        SERVICE_RUNNING => SvcState::Running,
+        x => SvcState::Other(x),
+    })
+}

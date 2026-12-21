@@ -199,6 +199,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "novpn-gui"
+version = "0.1.0"
+dependencies = [
+ "embed-manifest",
+ "novpn-cli",
+ "novpn-core",
+ "novpn-win",
+]
+
+[[package]]
 name = "novpn-win"
 version = "0.1.0"
 dependencies = [

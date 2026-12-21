@@ -1,7 +1,6 @@
 //! no_vpn: packet level DPI desync for Windows (WinDivert based).
 
-mod config;
-mod pcap;
+use novpn_cli::{config, pcap};
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -174,23 +173,6 @@ fn handle_event(e: &Event, log: &mut Logger) {
     }
 }
 
-fn summary(cfg: &Config) -> String {
-    let mut s = String::new();
-    for p in &cfg.strategy.profiles {
-        s.push_str(&format!("profile {}: {} 个动作", p.display_name(), p.instances.len()));
-        if p.autohostlist.is_some() {
-            s.push_str("，自动列表");
-        }
-        if !p.hostlist.is_empty() {
-            s.push_str(&format!("，hostlist {} 条", p.hostlist.len()));
-        }
-        for i in &p.instances {
-            s.push_str(&format!("\n    {}", i.spec));
-        }
-        s.push('\n');
-    }
-    s
-}
 
 fn run_replay(cfg: Config, log: &mut Logger) -> Result<(), String> {
     let input = cfg.replay.input.clone().unwrap();
@@ -241,7 +223,7 @@ fn run_capture(cfg: Config, filter: String, log: Logger, quit: &'static std::syn
     let mut engine = Engine::new(cfg.strategy, cfg.engine);
     let t0 = std::time::Instant::now();
     let now = move || t0.elapsed().as_millis() as u64;
-    let st = run(&mut divert, &mut engine, quit, Hooks { now_ms: &now, event: &mut |e| handle_event(e, &mut log.borrow_mut()), log: &mut |s| log.borrow_mut().line(s) })
+    let st = run(&mut divert, &mut engine, quit, Hooks { now_ms: &now, event: &mut |e| handle_event(e, &mut log.borrow_mut()), log: &mut |s| log.borrow_mut().line(s), stats: None })
         .map_err(|e| e.to_string())?;
     log.borrow_mut().info(&format!("已退出。捕获 {} 个包，生成 {} 个，替换/丢弃 {} 个，发送失败 {} 次。", st.captured, st.generated, st.dropped, st.send_errors));
     Ok(())
@@ -349,7 +331,7 @@ fn real_main() -> Result<(), String> {
         return Ok(());
     }
     if cfg.dry_run {
-        print!("{}", summary(&cfg));
+        print!("{}", config::summary(&cfg));
         println!("参数检查通过。");
         return Ok(());
     }

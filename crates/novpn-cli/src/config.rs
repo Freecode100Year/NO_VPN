@@ -427,6 +427,25 @@ fn load_filter_text(v: &str) -> Result<String, String> {
     }
 }
 
+/// Human readable list of profiles and their actions.
+pub fn summary(cfg: &Config) -> String {
+    let mut s = String::new();
+    for p in &cfg.strategy.profiles {
+        s.push_str(&format!("profile {}: {} 个动作", p.display_name(), p.instances.len()));
+        if p.autohostlist.is_some() {
+            s.push_str("，自动列表");
+        }
+        if !p.hostlist.is_empty() {
+            s.push_str(&format!("，hostlist {} 条", p.hostlist.len()));
+        }
+        for i in &p.instances {
+            s.push_str(&format!("\n    {}", i.spec));
+        }
+        s.push('\n');
+    }
+    s
+}
+
 /// Parse arguments (already expanded from a config file).
 pub fn parse(args: &[String]) -> Result<Config, String> {
     let toks = tokenize(args)?;

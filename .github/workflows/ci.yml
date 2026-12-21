@@ -27,6 +27,7 @@ jobs:
           name: no_vpn-windows-x64
           path: |
             target/release/no_vpn.exe
+            target/release/no_vpn_gui.exe
             README.md
             LICENSE
             THIRD_PARTY_NOTICES.md

@@ -15,7 +15,8 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 目录结构：
 
 ```
-no_vpn.exe
+no_vpn.exe        命令行版本（服务也运行它）
+no_vpn_gui.exe    图形界面（可选）
 WinDivert.dll
 WinDivert64.sys
 ```
@@ -35,6 +36,25 @@ no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
 也可以把参数写进文件，用 `no_vpn.exe @配置文件` 启动。示例见 [`examples/default.conf`](examples/default.conf)。
 
 不同地区、不同运营商有效的策略不一样。建议先用单一动作试验（例如只用 `multisplit:pos=1`），再逐步叠加 `fake`、`fooling` 等选项。
+
+## 图形界面
+
+双击 `no_vpn_gui.exe`：
+
+- 从“预设”里选一个起点，点“载入预设”，参数框里的写法与配置文件完全相同，可以直接修改；
+- “检查参数”只解析参数、显示 profile 与生成的 WinDivert 过滤器；“启动 / 停止”在界面里运行，下方实时显示统计和日志，勾选“详细日志”可看到每个报文的处理过程；
+- “安装为服务”把当前参数保存为程序目录下的 `no_vpn.conf`，并注册为开机自启的 Windows 服务（需要同目录有 `no_vpn.exe`）；“卸载服务”停止并删除它。
+
+界面里编辑的参数保存在 `no_vpn_gui.conf`，下次打开自动载入。
+
+## 作为 Windows 服务运行
+
+```bat
+no_vpn.exe --install-service @default.conf
+no_vpn.exe --uninstall-service
+```
+
+`--install-service[=服务名]` 把同一行的其余参数原样记录为服务的启动参数（工作目录也会记下，相对路径照常可用），设置为开机自动启动、失败后自动重启，并立即启动。服务没有控制台，信息写入 `no_vpn.exe` 同目录的 `服务名-service.log`；`--debug=@文件` 照常可用。服务运行时，再用相同过滤器在前台启动会被拒绝（加 `--wf-dup-check=0` 可以强制）。
 
 ## 工作方式
 
@@ -114,7 +134,10 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 
 - `crates/novpn-core`：纯计算，不做 I/O。唯一的依赖是 RustCrypto（用于解密 QUIC Initial）。包括报文解析与构造、TLS/HTTP/QUIC 识别、过滤器、连接跟踪、全部动作，以及 `replay` 引擎（输入一个报文，输出要发送的报文序列）。
 - `crates/novpn-win`：WinDivert 过滤器字符串生成（与 winws2 逐字节一致）、`WINDIVERT_ADDRESS` 布局、收发循环，以及运行时加载 WinDivert.dll 的 FFI。
-- `crates/novpn-cli`：`no_vpn.exe`，负责参数解析、配置文件、列表加载、pcap 回放和 UAC 清单。
+- `crates/novpn-cli`：`no_vpn.exe`，负责参数解析、配置文件、列表加载、pcap 回放、服务安装和 UAC 清单；解析部分也作为库给界面使用。
+- `crates/novpn-gui`：`no_vpn_gui.exe`，原生 Win32 界面（不依赖 OpenGL/GPU，虚拟机和远程桌面里也能用），引擎在界面进程的后台线程里运行。
+
+性能：`cargo run --release -p novpn-core --example bench` 测量引擎本身的吞吐（2 万条连接的握手 + ClientHello 约 140 万包/秒，已建立连接的数据包约 200 万包/秒，单核）。实际瓶颈在 WinDivert 的内核与用户态往返，过滤器只放行关键报文就是为此。
 
 测试：`cargo test --workspace`。
 

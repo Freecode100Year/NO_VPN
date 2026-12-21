@@ -38,6 +38,8 @@ pub struct Hooks<'a> {
     pub now_ms: &'a dyn Fn() -> u64,
     pub event: &'a mut dyn FnMut(&Event),
     pub log: &'a mut dyn FnMut(&str),
+    /// Called about every 100 ms with the running totals.
+    pub stats: Option<&'a mut dyn FnMut(&Stats)>,
 }
 
 const TICK_MS: u64 = 100;
@@ -71,7 +73,7 @@ fn emit<I: PacketIo>(io: &I, out: &[Out], raw: Option<(&[u8], &WinDivertAddress)
 
 /// Run until `quit` is set or an unrecoverable error happens.
 pub fn run<I: PacketIo>(io: &mut I, engine: &mut Engine, quit: &AtomicBool, hooks: Hooks) -> Result<Stats, WinError> {
-    let Hooks { now_ms, event, log } = hooks;
+    let Hooks { now_ms, event, log, mut stats } = hooks;
     let mut st = Stats::default();
     let mut last_tick = now_ms();
     let mut last_addr = WinDivertAddress::default();
@@ -120,7 +122,13 @@ pub fn run<I: PacketIo>(io: &mut I, engine: &mut Engine, quit: &AtomicBool, hook
                 }
             }
         }
+        let before = last_tick;
         tick(engine, io, &mut st, &last_addr, log, event, &mut last_tick);
+        if last_tick != before {
+            if let Some(f) = stats.as_mut() {
+                f(&st);
+            }
+        }
     }
     // release held packets before exit
     let o = engine.tick(u64::MAX / 2);
@@ -199,7 +207,7 @@ mod tests {
         let mut m = Mock { batches: vec![(buf, vec![out, out, imp])], cur: Default::default(), sent: RefCell::new(vec![]), quit: &QUIT };
         let mut logs = Vec::new();
         let mut events = Vec::new();
-        let st = run(&mut m, &mut e, &QUIT, Hooks { now_ms: &|| 0, event: &mut |ev| events.push(ev.clone()), log: &mut |l| logs.push(l.to_string()) }).unwrap();
+        let st = run(&mut m, &mut e, &QUIT, Hooks { now_ms: &|| 0, event: &mut |ev| events.push(ev.clone()), log: &mut |l| logs.push(l.to_string()), stats: None }).unwrap();
         let sent = m.sent.borrow();
         // "hello" split in 2 generated segments + empty ack reinjected + impostor reinjected
         assert_eq!(sent.len(), 4);

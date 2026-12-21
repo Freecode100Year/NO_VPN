@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 
+[lib]
+name = "novpn_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "no_vpn"
 path = "src/main.rs"
