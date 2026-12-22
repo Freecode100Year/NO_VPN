@@ -638,7 +638,8 @@ fn stats_text(st: &Stats) -> String {
     format!("捕获 {} 个包，生成 {} 个，替换/丢弃 {} 个，发送失败 {} 次", st.captured, st.generated, st.dropped, st.send_errors)
 }
 
-fn worker(cfg: Config, filter: String, sh: &Shared) -> Result<Stats, String> {
+fn worker(mut cfg: Config, filter: String, sh: &Shared) -> Result<Stats, String> {
+    cfg.seed_for_live();
     let _lock = if cfg.dup_check { Some(InstanceLock::acquire(&filter).map_err(|e| e.to_string())?) } else { None };
     let queue = QueueParams { length: cfg.queue.0, time_ms: cfg.queue.1, size: cfg.queue.2 };
     let mut divert = Divert::open(&exe_dir(), &filter, cfg.wf.priority, queue, &QUIT).map_err(|e| e.to_string())?;

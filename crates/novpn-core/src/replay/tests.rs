@@ -352,3 +352,115 @@ fn held_packets_get_valid_checksums() {
     let Out::Send { data, .. } = &o[0] else { panic!() };
     assert!(crate::packet::l4_checksum_ok(data));
 }
+
+fn quic_strategy_with(spec: &str) -> Strategy {
+    let mut s = Strategy::default();
+    let blobs = s.blobs.clone();
+    let mut p = Profile::default();
+    p.udp.parse_add("443").unwrap();
+    p.instances.push(inst(spec, &blobs));
+    s.profiles.push(p);
+    s
+}
+
+/// Decrypt every generated datagram of `o` and return (dcid, ClientHello host, ClientHello).
+fn decrypt_fakes(o: &[Out], real: &[u8]) -> (Vec<Vec<u8>>, Option<String>, Vec<u8>) {
+    let mut asm = crate::proto::quic::CryptoAsm::default();
+    let mut dcids = Vec::new();
+    for p in sends(o) {
+        if p.payload == real {
+            continue;
+        }
+        assert_eq!(p.payload.len(), real.len().clamp(crate::proto::quic::INITIAL_DATAGRAM, 1452), "fakes match the real datagram size");
+        assert!(crate::proto::quic::is_initial(&p.payload));
+        dcids.push(crate::proto::quic::dcid(&p.payload).unwrap().to_vec());
+        assert!(asm.add_datagram(&p.payload));
+    }
+    let ch = asm.client_hello().unwrap();
+    (dcids, tls::extract_host_from_handshake(&ch, false), ch)
+}
+
+#[test]
+fn quic_fake_from_tls_blob_is_a_protected_initial() {
+    let init = include_bytes!("../../testdata/quic_initial_www_google_com.bin");
+    let mut e = Engine::new(quic_strategy_with("fake:blob=fake_default_tls:tls_mod=rnd,sni=fake.example.org"), EngineConfig::default());
+    let o = e.process(&raw(&udp_quic(init)), out(true, 0)).out;
+    assert_eq!(o.last(), Some(&Out::Reinject));
+    let (dcids, host, _) = decrypt_fakes(&o[..o.len() - 1], init);
+    assert_eq!(host.as_deref(), Some("fake.example.org"));
+    let real_dcid = crate::proto::quic::dcid(init).unwrap();
+    assert!(dcids.iter().all(|d| d.as_slice() != real_dcid && d.len() == real_dcid.len()));
+}
+
+#[test]
+fn quic_captured_initial_blob_is_sent_as_is() {
+    // zapret2 style: the blob already is a QUIC Initial, it must not be wrapped again
+    let init = include_bytes!("../../testdata/quic_initial_www_google_com.bin");
+    let mut e = Engine::new(quic_strategy_with("fake:blob=fake_default_quic"), EngineConfig::default());
+    let o = e.process(&raw(&udp_quic(init)), out(true, 0)).out;
+    let p = sends(&o[..o.len() - 1]);
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].payload, crate::blob::fake_default_quic());
+}
+
+#[test]
+fn quic_clone_keeps_the_real_client_hello_but_the_name() {
+    use crate::proto::quic::{crypto_frame, encrypt_initial};
+    let hs = &KYBER[5..];
+    let d1 = encrypt_initial(&[9u8; 8], 0, &crypto_frame(0, &hs[..900]));
+    let d2 = encrypt_initial(&[9u8; 8], 1, &crypto_frame(900, &hs[900..]));
+    let mut e = Engine::new(quic_strategy_with("fake:clone:tls_mod=sni=ya.ru"), EngineConfig::default());
+    assert!(e.process(&raw(&udp_quic(&d1)), out(true, 0)).out.is_empty());
+    let o = e.process(&raw(&udp_quic(&d2)), out(true, 1)).out;
+    // fakes, then the two held originals
+    let n = o.len() - 2;
+    let (_, host, ch) = decrypt_fakes(&o[..n], &d1);
+    assert_eq!(host.as_deref(), Some("ya.ru"));
+    // same ClientHello apart from the 6-byte name ("vk.com" -> "ya.ru" is one byte shorter)
+    assert_eq!(ch.len() + 1, hs.len());
+    assert_eq!(ch[4..38], hs[4..38], "random and the rest of the hello are the real ones");
+}
+
+#[test]
+fn tcp_clone_sends_the_real_hello_with_another_name() {
+    let mut e = Engine::new(strategy(&["fake:clone:tls_mod=sni=www.example.com:tcp_md5"]), EngineConfig::default());
+    handshake(&mut e, 1460);
+    let o = e.process(&raw(&tcp4(GOOGLE, TH_ACK | TH_PUSH, 1000, 5001)), out(true, 2)).out;
+    assert_eq!(o.last(), Some(&Out::Reinject));
+    let fake: Vec<u8> = sends(&o[..o.len() - 1]).iter().flat_map(|p| p.payload.clone()).collect();
+    assert_eq!(tls::extract_host(&fake, false).as_deref(), Some("www.example.com"));
+    let delta = "www.example.com".len() as isize - "www.google.com".len() as isize;
+    assert_eq!(fake.len() as isize, GOOGLE.len() as isize + delta);
+    // record type and version, then client version and random: the real ones
+    assert_eq!(fake[..3], GOOGLE[..3]);
+    assert_eq!(fake[9..43], GOOGLE[9..43]);
+}
+
+#[test]
+fn clone_needs_a_name_change() {
+    let b = crate::blob::BlobStore::default();
+    assert!(parse_desync("fake:clone", &b).is_err());
+    assert!(parse_desync("fake:clone:tls_mod=rnd", &b).is_err());
+    assert!(parse_desync("fake:clone:blob=fake_default_tls:tls_mod=rndsni", &b).is_err());
+    assert!(parse_desync("fake:clone:tls_mod=rndsni", &b).is_ok());
+    assert!(parse_desync("tls_client_hello_clone", &b).unwrap_err().contains("fake:clone"));
+}
+
+#[test]
+fn rstguard_drops_resets_from_another_distance() {
+    let mut s = strategy(&["rstguard"]);
+    s.profiles[0].instances[0].in_range = Range::ALWAYS;
+    let mut e = Engine::new(s, EngineConfig::default());
+    handshake(&mut e, 1460); // SYN,ACK arrives with TTL 52
+    let rst = |ttl: u8| {
+        let mut p = tcp4(b"", crate::packet::TH_RST | TH_ACK, 5001, 1001);
+        reverse(&mut p);
+        if let L3::V4(h) = &mut p.l3 {
+            h.ttl = ttl;
+        }
+        raw(&p)
+    };
+    assert!(e.process(&rst(61), out(false, 2)).out.is_empty(), "a reset 9 hops off is injected: dropped");
+    assert_eq!(e.process(&rst(50), out(false, 3)).out, vec![Out::Reinject], "2 hops off is within ttl_delta=2");
+    assert_eq!(e.process(&rst(52), out(false, 4)).out, vec![Out::Reinject]);
+}

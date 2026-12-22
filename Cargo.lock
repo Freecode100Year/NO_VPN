@@ -181,7 +181,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "novpn-cli"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "embed-manifest",
  "novpn-core",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "novpn-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "novpn-gui"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "embed-manifest",
  "novpn-cli",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "novpn-win"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "novpn-core",
 ]

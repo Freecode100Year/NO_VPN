@@ -47,6 +47,14 @@ pub fn is_hello(data: &[u8], ty: u8, partial: bool) -> bool {
         && (partial || record_len(data) <= data.len())
         && handshake_hello(&data[5..], ty, partial)
 }
+/// Put a bare handshake message (as QUIC carries it) into a TLS handshake record.
+pub fn wrap_handshake(hs: &[u8]) -> Vec<u8> {
+    let mut r = Vec::with_capacity(hs.len() + 5);
+    r.extend_from_slice(&[0x16, 0x03, 0x01]);
+    r.extend_from_slice(&(hs.len() as u16).to_be_bytes());
+    r.extend_from_slice(hs);
+    r
+}
 pub fn is_client_hello(data: &[u8], partial: bool) -> bool {
     is_hello(data, HANDSHAKE_CLIENT_HELLO, partial)
 }

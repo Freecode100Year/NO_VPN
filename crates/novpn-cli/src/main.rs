@@ -208,7 +208,8 @@ fn run_replay(cfg: Config, log: &mut Logger) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn run_capture(cfg: Config, filter: String, log: Logger, quit: &'static std::sync::atomic::AtomicBool) -> Result<(), String> {
+fn run_capture(mut cfg: Config, filter: String, log: Logger, quit: &'static std::sync::atomic::AtomicBool) -> Result<(), String> {
+    cfg.seed_for_live();
     use std::cell::RefCell;
 
     use novpn_win::divert::{Divert, InstanceLock, QueueParams};

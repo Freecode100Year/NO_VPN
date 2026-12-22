@@ -18,7 +18,7 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 - 项目地址：<https://github.com/Freecode100Year/NO_VPN>
 - 下载：<https://github.com/Freecode100Year/NO_VPN/releases>（每次更新的内容见文末的[更新记录](#更新记录)）
 
-> **状态**：0.3.1，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+> **状态**：0.4.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
 
 ## 下载与准备
 
@@ -104,7 +104,7 @@ no_vpn.exe --uninstall-service
 
 | 动作 | 作用 |
 |---|---|
-| `fake` | 在真实数据前发送伪造数据（blob），可配合 `ip_ttl`、`ip_autottl`、`badsum`、`tcp_md5`、`tcp_seq` 等，也可修改 TLS（`tls_mod=rnd,rndsni,dupsid,sni=域名,padencap`） |
+| `fake` | 在真实数据前发送伪造数据（blob），可配合 `ip_ttl`、`ip_autottl`、`badsum`、`tcp_md5`、`tcp_seq` 等，也可修改 TLS（`tls_mod=rnd,rndsni,dupsid,sni=域名,padencap`）。`clone` 用本次连接的真实 ClientHello 现场生成伪造包；对 QUIC，TLS 伪造包会被加密成真正的 Initial（见下文“实时伪造”） |
 | `multisplit` / `multidisorder` | 按位置标记把数据切成多段，正序或倒序发送，支持 `seqovl` |
 | `fakedsplit` / `fakeddisorder` | 每段之前或之后夹带同长度的伪造段 |
 | `hostfakesplit` | 把主机名单独切出，并在其前后发送伪造主机名 |
@@ -113,17 +113,33 @@ no_vpn.exe --uninstall-service
 | `wsize` / `wssize` | 修改窗口大小，迫使对端分段 |
 | `http_hostcase` / `http_domcase` / `http_methodeol` / `http_unixeol` | 改写 HTTP 请求头 |
 | `pktmod` / `send` / `drop` / `rst` / `pass` | 修改、复制、丢弃报文，发送 RST |
+| `rstguard` | NO_VPN 新增：丢弃 TTL 与服务器不符的入站 RST（中间设备注入的重置），`ttl_delta=N` 设置允许的差值，默认 2 |
 
 位置标记：数字（负数表示从末尾算）、`host`、`endhost`、`sld`、`midsld`、`endsld`、`method`、`extlen`、`sniext`，可以写成 `midsld+1` 的形式。NO_VPN 另外支持 `N%`（按百分比定位）。
 
 运行 `no_vpn.exe --help` 查看全部选项。
 
+### 实时伪造
+
+伪造包都是在截获每个连接的第一个数据包时现场生成的：
+
+- **克隆指纹（`fake:clone`）**：以本次连接的真实 ClientHello 为底，只用 `tls_mod` 换掉域名（`sni=域名` 或 `rndsni`），密码套件、扩展顺序、key_share 等都和浏览器一模一样，DPI 无法按 JA3/JA4 指纹分辨真假。对应 zapret2 的 `tls_client_hello_clone`。
+  `--lua-desync=fake:clone:tls_mod=rndsni:tcp_md5:repeats=2`
+- **QUIC 加密伪造**：QUIC 连接上，如果伪造数据是 TLS ClientHello（`blob=fake_default_tls` 或 `clone`），会按 RFC 9001 加密成真正的 Initial 数据报：QUIC 版本（v1/v2）、连接 ID 长度、数据报大小都和浏览器的一致，连接 ID 随机生成，大的 ClientHello 自动分成多个数据报。会解密 Initial 的 DPI 能读到伪造的域名。
+  `--lua-desync=fake:clone:tls_mod=rndsni:repeats=4`
+  原来的写法（`blob=fake_default_quic` 或自己抓取的 Initial 文件）照旧原样发送。
+- **随机化**：没有指定 `--seed` 时，每次启动用系统随机数初始化，`rnd`、`rndsni` 和随机连接 ID 每次运行都不同；`--replay-pcap` 仍用固定种子，结果可复现。
+- **拦截注入的 RST（`rstguard`）**：记录服务器 SYN,ACK 的 TTL，之后 TTL 相差超过 `ttl_delta` 的 RST 判定为中间设备伪造并丢弃，连接得以继续。它只看入站报文，不需要写 `--in-range`；第一个到达的就是 RST 时照常放行。误判会让连接等到超时才断开，所以默认不启用。
+
+注意：UDP 伪造包只能靠 TTL（`ip_ttl=`）或 `badsum` 阻止服务器接收；不加时伪造的 Initial 会到达服务器，因为连接 ID 是随机的，只会形成一个被浏览器忽略的空连接，不影响真实连接。图形界面的预设“实时伪造”包含以上全部功能。
+
 ## 与 winws2 的差异
 
-- 不运行 Lua，`--lua-init`、`--lua-gc`、`--writable` 会被忽略（并给出提示）。依赖 Lua 运行时的动作（`luaexec`、`circular`、`condition` 等）不支持。
+- 不运行 Lua，`--lua-init`、`--lua-gc`、`--writable` 会被忽略（并给出提示）。依赖 Lua 运行时的动作（`luaexec`、`circular`、`condition` 等）不支持；`tls_client_hello_clone` 的功能由 `fake:clone` 提供。
 - 不支持按 WiFi 名称、网络位置、进程过滤，不支持服务器模式和 `udp2icmp`。
 - 列表文件不支持 gzip 压缩，请先解压。
 - 新增：`--replay-pcap` 离线回放，以及 WinDivert 队列参数 `--wf-queue-*`、`--reasm-timeout`。
+- 新增：`fake` 的 `clone` 参数、QUIC 伪造包自动加密、`rstguard` 动作；不写 `--seed` 时随机种子每次启动不同（winws2 里伪造包的随机化由 Lua 完成）。
 
 ## 常见问题（Windows 11）
 
@@ -185,6 +201,15 @@ NO_VPN 以 [MIT](LICENSE) 许可发布。
 ## 更新记录
 
 新版本在上。每次发布都会在这里写明更新内容。
+
+### 0.4.0（2026-12-22）
+
+- 新增 `fake:clone`：伪造的 ClientHello 由本次连接的真实 ClientHello 现场生成，只换域名，指纹与浏览器完全一致（TCP 和 QUIC 都支持）。
+- QUIC 伪造包现在会被加密成真正的 Initial 数据报（v1/v2，随机连接 ID，大小与浏览器的数据报一致，大的 ClientHello 自动分成多个数据报），会解密 Initial 的 DPI 也能读到伪造的域名。
+- 新增 `rstguard` 动作：丢弃 TTL 与服务器不符的入站 RST，拦截中间设备注入的连接重置。
+- 不写 `--seed` 时，随机种子每次启动都不同，`rnd`、`rndsni` 生成的伪造内容不再每次运行都一样。
+- 图形界面新增预设“实时伪造”。
+- 已在 Windows 11 上用 Edge 实测：开启后 TCP 和 HTTP/3 网页正常打开，抓包解密确认伪造的 Initial 有效、域名随机、长度与真实的一致。
 
 ### 0.3.1（2026-12-21）
 

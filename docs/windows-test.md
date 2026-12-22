@@ -67,3 +67,17 @@
 | 选“取消” | 不更新，按钮显示“更新到 v0.3.1”，可以稍后再点 |
 
 注意：刚发布新版本的几分钟内，GitHub 的 `releases/latest` 接口可能还返回上一个版本。
+
+## 0.4.0：实时伪造（2026-12-22）
+
+同一台 Windows 11 虚拟机，Edge 无头模式访问 www.google.com（TCP，以及用 `--origin-to-force-quic-on` 强制 HTTP/3）和 example.com，配置为图形界面的“实时伪造”预设。pktmon 抓包，在 Linux 上用另一套独立的实现（Python cryptography）解密核对。
+
+| 项目 | 结果 |
+|---|---|
+| Windows 上的全部单元测试 | 通过（core 97、cli 7、win 9、gui 4，含图形界面预设解析） |
+| 开启后访问网页 | TCP 和 HTTP/3 都正常打开，页面大小与未开启时相同 |
+| `fake:clone`（TCP） | 48 个连接：伪造 ClientHello 与真实的长度相同，只有域名字节不同（13~19 字节），带 TCP MD5 选项 |
+| QUIC 加密伪造 | 36 个 QUIC 连接：每个真实 Initial 前都有能被独立解密的伪造 Initial，域名随机，ClientHello 长度与真实的相同，连接 ID 随机，数据报 1250 字节与 Edge 相同，大的 ClientHello 分成 2 个数据报 |
+| QUIC 后续只带 ACK 的 Initial | `clone` 跳过（不含 ClientHello），原包放行 |
+| `rstguard` | 服务器发来的真实 RST（TTL 与 SYN,ACK 相同）全部放行；注入 RST 的丢弃由单元测试覆盖（测试环境里没有会注入 RST 的设备） |
+| 随机种子 | 两次运行生成的随机域名不同 |

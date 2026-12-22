@@ -314,46 +314,113 @@ pub fn extract_host(d: &[u8]) -> Option<String> {
     crate::proto::tls::extract_host_from_handshake(&a.client_hello()?, false)
 }
 
-/// Build a protected client Initial (QUIC v1) carrying `frames`, padded to 1200 bytes. Test helper.
-#[cfg(test)]
-pub(crate) fn encrypt_initial(dcid: &[u8], pn: u8, frames: &[u8]) -> Vec<u8> {
-    let k = client_initial_keys(1, dcid).unwrap();
-    let mut plain = frames.to_vec();
-    let mut hdr = vec![0xc0u8, 0, 0, 0, 1, dcid.len() as u8];
+/// Size every generated Initial datagram is padded to (RFC 9000 section 14.1).
+pub const INITIAL_DATAGRAM: usize = 1200;
+
+/// QUIC variable-length integer encoding (RFC 9000 section 16).
+pub fn put_varint(out: &mut Vec<u8>, v: u64) {
+    match v {
+        0..=0x3f => out.push(v as u8),
+        0x40..=0x3fff => out.extend_from_slice(&((v as u16) | 0x4000).to_be_bytes()),
+        0x4000..=0x3fff_ffff => out.extend_from_slice(&((v as u32) | 0x8000_0000).to_be_bytes()),
+        _ => out.extend_from_slice(&(v | 0xc000_0000_0000_0000).to_be_bytes()),
+    }
+}
+
+/// A CRYPTO frame carrying `data` at stream offset `off`.
+pub fn crypto_frame(off: u64, data: &[u8]) -> Vec<u8> {
+    let mut f = Vec::with_capacity(data.len() + 9);
+    f.push(0x06);
+    put_varint(&mut f, off);
+    put_varint(&mut f, data.len() as u64);
+    f.extend_from_slice(data);
+    f
+}
+
+/// Connection id lengths of a client Initial, used to make look-alike fakes.
+pub fn cid_lens(d: &[u8]) -> Option<(usize, usize)> {
+    let dl = dcid(d)?.len();
+    let sl = usize::from(*d.get(6 + dl)?);
+    (sl <= usize::from(MAX_CID_LEN)).then_some((dl, sl))
+}
+
+/// Header bytes of a client Initial before the Length field.
+fn initial_header_len(dcid: &[u8], scid: &[u8]) -> usize {
+    // flags, version, dcid len + dcid, scid len + scid, token length (0)
+    1 + 4 + 1 + dcid.len() + 1 + scid.len() + 1
+}
+
+/// Build one protected client Initial datagram carrying `frames`, padded with
+/// PADDING frames to `size` bytes (at least [`INITIAL_DATAGRAM`]). One-byte
+/// packet number. None if the version has no known Initial keys or the frames
+/// do not fit.
+pub fn build_initial(ver: u32, dcid: &[u8], scid: &[u8], pn: u8, frames: &[u8], size: usize) -> Option<Vec<u8>> {
+    let size = size.max(INITIAL_DATAGRAM);
+    if dcid.is_empty() || dcid.len() > usize::from(MAX_CID_LEN) || scid.len() > usize::from(MAX_CID_LEN) {
+        return None;
+    }
+    let k = client_initial_keys(ver, dcid)?;
+    // Long header, fixed bit, Initial type (0 in v1, 1 in v2), packet number length 1.
+    let ty: u8 = if is_v2(ver) { 1 } else { 0 };
+    let mut hdr = Vec::with_capacity(INITIAL_DATAGRAM);
+    hdr.push(0xc0 | (ty << 4));
+    hdr.extend_from_slice(&ver.to_be_bytes());
+    hdr.push(dcid.len() as u8);
     hdr.extend_from_slice(dcid);
-    hdr.extend_from_slice(&[0, 0]); // scid len, token len
+    hdr.push(scid.len() as u8);
+    hdr.extend_from_slice(scid);
+    hdr.push(0); // token length
+    // Length (2-byte varint) + packet number (1) + AEAD tag (16)
     let fixed = hdr.len() + 2 + 1 + 16;
-    if fixed + plain.len() < 1200 {
-        plain.resize(1200 - fixed, 0);
+    let mut plain = frames.to_vec();
+    if fixed + plain.len() < size {
+        plain.resize(size - fixed, 0);
     }
     let len = 1 + plain.len() + 16;
+    if len > 0x3fff {
+        return None;
+    }
     hdr.extend_from_slice(&((len as u16) | 0x4000).to_be_bytes());
     let pn_off = hdr.len();
     hdr.push(pn);
     let mut nonce = k.iv;
     nonce[11] ^= pn;
-    let aead = Aes128Gcm::new_from_slice(&k.key).unwrap();
-    let ct = aead.encrypt(&nonce.into(), Payload { msg: &plain, aad: &hdr }).unwrap();
+    let aead = Aes128Gcm::new_from_slice(&k.key).ok()?;
+    let ct = aead.encrypt(&nonce.into(), Payload { msg: &plain, aad: &hdr }).ok()?;
     let mut pkt = hdr;
     pkt.extend_from_slice(&ct);
-    let hp = Aes128::new_from_slice(&k.hp).unwrap();
+    let hp = Aes128::new_from_slice(&k.hp).ok()?;
     let mut mask = aes::Block::default();
     mask.copy_from_slice(&pkt[pn_off + 4..pn_off + 20]);
     hp.encrypt_block(&mut mask);
     pkt[0] ^= mask[0] & 0x0f;
     pkt[pn_off] ^= mask[1];
-    pkt
+    Some(pkt)
 }
 
-/// CRYPTO frame bytes. Test helper.
+/// Split a TLS handshake message (a ClientHello without the record header)
+/// into CRYPTO frames and protect each in its own client Initial datagram, the
+/// way browsers send large (post-quantum) ClientHellos. Every datagram is
+/// padded to `size` bytes, so fakes can match the size the browser uses.
+pub fn build_initials(ver: u32, dcid: &[u8], scid: &[u8], handshake: &[u8], size: usize) -> Option<Vec<Vec<u8>>> {
+    let size = size.clamp(INITIAL_DATAGRAM, 1452);
+    // CRYPTO frame header is at most 1 + 2 + 2 bytes for offsets and lengths below 16384.
+    let room = size.checked_sub(initial_header_len(dcid, scid) + 2 + 1 + 16 + 5)?;
+    if handshake.is_empty() || handshake.len() >= 0x4000 || room < 64 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (i, chunk) in handshake.chunks(room).enumerate() {
+        let frame = crypto_frame((i * room) as u64, chunk);
+        out.push(build_initial(ver, dcid, scid, i as u8, &frame, size)?);
+    }
+    Some(out)
+}
+
+/// Build a protected client Initial (QUIC v1) carrying `frames`. Test helper.
 #[cfg(test)]
-pub(crate) fn crypto_frame(off: u64, data: &[u8]) -> Vec<u8> {
-    let v = |x: u64| -> Vec<u8> { ((x as u32) | 0x8000_0000).to_be_bytes().to_vec() };
-    let mut f = vec![0x06];
-    f.extend(v(off));
-    f.extend(v(data.len() as u64));
-    f.extend_from_slice(data);
-    f
+pub(crate) fn encrypt_initial(dcid: &[u8], pn: u8, frames: &[u8]) -> Vec<u8> {
+    build_initial(1, dcid, &[], pn, frames, INITIAL_DATAGRAM).unwrap()
 }
 
 #[cfg(test)]
@@ -425,6 +492,38 @@ mod tests {
         assert!(a.client_hello().is_none());
         assert!(a.add_datagram(&d1));
         assert_eq!(a.client_hello().unwrap(), hs);
+    }
+
+    #[test]
+    fn built_initials_decrypt_v1_and_v2() {
+        let rec = include_bytes!("../../testdata/tls_clienthello_vk_com_kyber.bin");
+        let hs = &rec[5..];
+        for ver in [1u32, 0x6b33_43cf] {
+            let dg = build_initials(ver, &[9u8; 8], &[3u8; 5], hs, INITIAL_DATAGRAM).unwrap();
+            assert!(dg.len() >= 2, "a post-quantum ClientHello needs two datagrams");
+            let mut a = CryptoAsm::default();
+            for d in &dg {
+                assert_eq!(d.len(), INITIAL_DATAGRAM);
+                assert!(is_initial(d));
+                assert_eq!(cid_lens(d), Some((8, 5)));
+                assert!(a.add_datagram(d));
+            }
+            assert_eq!(a.client_hello().unwrap(), hs);
+        }
+        assert!(build_initials(0x1234_5678, &[1u8; 8], &[], hs, INITIAL_DATAGRAM).is_none());
+        // padded to the browser's datagram size, capped below a 1500-byte MTU
+        let dg = build_initials(1, &[9u8; 8], &[], hs, 1250).unwrap();
+        assert!(dg.iter().all(|d| d.len() == 1250));
+        assert!(build_initials(1, &[9u8; 8], &[], hs, 9000).unwrap().iter().all(|d| d.len() == 1452));
+    }
+
+    #[test]
+    fn varint_roundtrip() {
+        for v in [0u64, 0x3f, 0x40, 0x3fff, 0x4000, 0x3fff_ffff, 0x4000_0000] {
+            let mut b = Vec::new();
+            put_varint(&mut b, v);
+            assert_eq!(varint(&b), Some((v, b.len())));
+        }
     }
 
     #[test]

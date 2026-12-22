@@ -3,6 +3,7 @@
 
 mod basic;
 mod fake;
+mod guard;
 mod http;
 mod split;
 mod window;
@@ -34,6 +35,7 @@ pub const ACTIONS: &[&str] = &[
     "http_domcase",
     "http_methodeol",
     "http_unixeol",
+    "rstguard",
 ];
 
 /// Build an action instance from its name and arguments.
@@ -58,9 +60,13 @@ pub fn build(func: &str, a: &Args, blobs: &BlobStore) -> Result<Box<dyn DesyncAc
         "http_domcase" => Box::new(http::DomCase::new(a)?),
         "http_methodeol" => Box::new(http::MethodEol::new(a)?),
         "http_unixeol" => Box::new(http::UnixEol::new(a)?),
-        "luaexec" | "multidisorder_legacy" | "oob" | "udplen" | "dht_dn" | "synack" | "synack_split" | "tls_client_hello_clone"
+        "rstguard" => Box::new(guard::RstGuard::new(a, blobs)?),
+        "luaexec" | "multidisorder_legacy" | "oob" | "udplen" | "dht_dn" | "synack" | "synack_split"
         | "wssize_fixer" | "circular" | "repeater" | "condition" | "stopif" | "udp2icmp" => {
             return Err(format!("NO_VPN 没有实现动作 '{func}'（它需要 zapret2 的 Lua 运行时，或者不是客户端技术）"));
+        }
+        "tls_client_hello_clone" => {
+            return Err("NO_VPN 把 tls_client_hello_clone 做进了 fake：写成 fake:clone:tls_mod=sni=域名（或 rndsni）".into());
         }
         _ => return Err(format!("未知的动作 '{func}'。可用：{}", ACTIONS.join(", "))),
     };

@@ -112,6 +112,9 @@ pub struct Replay {
 pub struct Config {
     pub strategy: Strategy,
     pub engine: EngineConfig,
+    /// `--seed` was given. Live capture otherwise seeds from system entropy, so
+    /// randomized fakes (rnd, rndsni, random connection ids) differ every run.
+    pub seed_given: bool,
     pub wf: WfOpts,
     pub wf_save: Option<PathBuf>,
     pub dup_check: bool,
@@ -393,7 +396,13 @@ fn apply_profile_opt(st: &mut ProfileState, name: &str, val: Option<&str>, strat
         "out-range" => st.out_range = Range::parse(v).map_err(|e| format!("--out-range：{e}"))?,
         "lua-desync" => {
             let action = parse_desync(v, &strategy.blobs)?;
-            p.instances.push(Instance { action, spec: v.to_string(), payload: st.payload, in_range: st.in_range, out_range: st.out_range });
+            // rstguard only ever looks at incoming resets, which carry no payload:
+            // it ignores --payload, and without an explicit --in-range (which
+            // would leave it never running) it watches the whole connection.
+            let guard = action.name() == "rstguard";
+            let in_range = if guard && st.in_range == Range::NEVER { Range::ALWAYS } else { st.in_range };
+            let payload = if guard { PayloadSet::ALL } else { st.payload };
+            p.instances.push(Instance { action, spec: v.to_string(), payload, in_range, out_range: st.out_range });
         }
         _ => unreachable!("profile option {name}"),
     }
@@ -454,6 +463,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     let mut cfg = Config {
         strategy: Strategy::default(),
         engine: EngineConfig::default(),
+        seed_given: false,
         wf: WfOpts::default(),
         wf_save: None,
         dup_check: true,
@@ -555,7 +565,10 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
                 }
             },
             "reasm-timeout" => cfg.engine.reasm_timeout_ms = num(n, s)?,
-            "seed" => cfg.engine.seed = num(n, s)?,
+            "seed" => {
+                cfg.engine.seed = num(n, s)?;
+                cfg.seed_given = true;
+            }
             "hostlist-auto-debug" => cfg.autohost_debug = Some(PathBuf::from(s)),
             "lua-init" | "lua-gc" | "writable" => {
                 if !lua_init_noticed {
@@ -610,6 +623,26 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     Ok(cfg)
 }
 
+impl Config {
+    /// Before live capture: without `--seed`, seed the engine from system
+    /// entropy. `--replay-pcap` keeps the fixed default so runs are reproducible.
+    pub fn seed_for_live(&mut self) {
+        if !self.seed_given {
+            self.engine.seed = entropy_seed();
+        }
+    }
+}
+
+/// 64 bits from the OS (std's per-process hash keys) mixed with the clock.
+fn entropy_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    h.write_u128(t);
+    h.write_u32(std::process::id());
+    h.finish() | 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,6 +654,27 @@ mod tests {
 
     fn a(s: &str) -> Vec<String> {
         split_config(s).unwrap()
+    }
+
+    #[test]
+    fn rstguard_watches_incoming_by_default() {
+        let c = parse(&a("--wf-tcp-out=443 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls --lua-desync=rstguard --in-range=-s1 --lua-desync=rstguard:ttl_delta=4")).unwrap();
+        let i = &c.strategy.profiles[0].instances;
+        assert_eq!(i[1].payload, PayloadSet::ALL, "resets carry no payload");
+        assert_eq!(i[0].in_range, Range::NEVER);
+        assert_eq!(i[1].in_range, Range::ALWAYS);
+        assert_ne!(i[2].in_range, Range::ALWAYS, "an explicit --in-range is kept");
+    }
+
+    #[test]
+    fn live_seed_is_random_unless_given() {
+        let mut c = parse(&a("--wf-tcp-out=443")).unwrap();
+        let fixed = c.engine.seed;
+        c.seed_for_live();
+        assert_ne!(c.engine.seed, fixed);
+        let mut c = parse(&a("--wf-tcp-out=443 --seed=42")).unwrap();
+        c.seed_for_live();
+        assert_eq!(c.engine.seed, 42);
     }
 
     #[test]

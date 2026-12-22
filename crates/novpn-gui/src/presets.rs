@@ -25,6 +25,28 @@ pub const PRESETS: &[Preset] = &[
                --lua-desync=multidisorder:pos=1,midsld\n",
     },
     Preset {
+        name: "实时伪造：克隆指纹的伪造包，QUIC 加密伪造，拦截注入的 RST",
+        text: "# 伪造的 ClientHello 由本次连接的真实 ClientHello 现场生成，只把域名换成随机域名，\n\
+               # 指纹和浏览器完全一致。QUIC（HTTP/3）的伪造包被加密成真正的 Initial，\n\
+               # 会解密 Initial 的 DPI 也能读到。rstguard 丢弃 TTL 与服务器不符的 RST。\n\
+               --wf-tcp-out=80,443\n\
+               --wf-udp-out=443\n\
+               --name=web\n\
+               --filter-tcp=80,443\n\
+               --payload=tls_client_hello\n\
+               --lua-desync=fake:clone:tls_mod=rndsni:tcp_md5:repeats=2\n\
+               --payload=http_req\n\
+               --lua-desync=fake:blob=fake_default_http:tcp_md5:repeats=2\n\
+               --payload=tls_client_hello,http_req\n\
+               --lua-desync=multisplit:pos=1,midsld\n\
+               --lua-desync=rstguard\n\
+               --new=quic\n\
+               --filter-udp=443\n\
+               --filter-l7=quic\n\
+               --payload=quic_initial\n\
+               --lua-desync=fake:clone:tls_mod=rndsni:repeats=4\n",
+    },
+    Preset {
         name: "自动：只处理被发现受阻的网站",
         text: "# 连接被重置或超时重传达到阈值时，自动把域名写入 autohostlist.txt，\n\
                # 之后只对列表里的网站使用策略。文件放在程序所在目录。\n\
