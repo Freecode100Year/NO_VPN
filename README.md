@@ -1,15 +1,18 @@
 # NO_VPN
 
-![NO_VPN 图形界面：运行中，下方是详细日志，底部是项目地址与更新按钮](docs/images/gui-running.png)
+![NO_VPN 图形界面：自动优选完成，正在用选出的策略运行](docs/images/gui-running.png)
 
 <p>
 <img src="docs/images/gui-service.png" width="49%" alt="安装为服务后的界面">
 <img src="docs/images/gui-check.png" width="49%" alt="检查参数：显示 profile 与 WinDivert 过滤器">
 </p>
 
-<p><img src="docs/images/gui-update.png" width="420" alt="点“更新”发现新版本后的提示"></p>
+<p>
+<img src="docs/images/gui-auto.png" width="400" alt="自动优选找到有效策略后的询问">
+<img src="docs/images/gui-update.png" width="420" alt="点“更新”发现新版本后的提示">
+</p>
 
-<sub>以上截图摄于 Windows 11 Pro 25H2 虚拟机（0.3.x）。</sub>
+<sub>首图与自动优选的截图来自 0.5.0 的自动测试（用模拟 DPI 封锁 www.wikipedia.org），其余摄于 Windows 11 Pro 25H2 虚拟机（0.3.x，还没有“自动优选”一行）。</sub>
 
 Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程序只在本机用 WinDivert 截获自己发出的少量关键报文（TCP 握手、TLS ClientHello、HTTP 请求、QUIC Initial），按策略切分、乱序或插入伪造报文后再发出，让中间的 DPI 设备识别失败。流量仍然直连目标服务器。
 
@@ -18,7 +21,7 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 - 项目地址：<https://github.com/Freecode100Year/NO_VPN>
 - 下载：<https://github.com/Freecode100Year/NO_VPN/releases>（每次更新的内容见文末的[更新记录](#更新记录)）
 
-> **状态**：0.4.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+> **状态**：0.5.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
 
 ## 下载与准备
 
@@ -39,6 +42,15 @@ examples\default.conf
 
 ## 快速开始
 
+不知道该用什么参数时，先用[自动优选](#自动优选)：打开 `no_vpn_gui.exe`，填入打不开的网站，点“自动优选”。命令行写法：
+
+```bat
+no_vpn.exe --auto=www.youtube.com,www.microsoft.com
+no_vpn.exe @no_vpn_auto.conf
+```
+
+自己写参数的例子：
+
 ```bat
 no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
   --filter-tcp=80,443 --payload=tls_client_hello,http_req ^
@@ -51,12 +63,32 @@ no_vpn.exe --wf-tcp-out=80,443 --wf-udp-out=443 ^
 
 也可以把参数写进文件，用 `no_vpn.exe @配置文件` 启动。示例见 [`examples/default.conf`](examples/default.conf)。
 
-不同地区、不同运营商有效的策略不一样。建议先用单一动作试验（例如只用 `multisplit:pos=1`），再逐步叠加 `fake`、`fooling` 等选项。
+不同地区、不同运营商有效的策略不一样。手动调整时，建议先用单一动作试验（例如只用 `multisplit:pos=1`），再逐步叠加 `fake`、`fooling` 等选项。
+
+## 自动优选
+
+程序在你的网络上逐个实测 12 种内置策略，选出能打开目标网站的一种：
+
+1. 先不使用策略访问每个网站。如果都能打开，会告诉你不需要 NO_VPN。
+2. 依次启用每种策略再访问，从改动最小的开始。会让原本正常的网站打不开的策略直接淘汰。
+3. 对结果最好的几种再测 3 轮，稳定的才会被选中；效果相同时选改动较小的。
+
+使用建议和限制：
+
+- 测试网站里既要有打不开的，也要有一个平时正常的（默认列表中的 `www.microsoft.com` 就是这个作用）。最多 16 个，用逗号分隔。
+- 每次测试都新建连接、验证证书，并读取最多 64 KB 内容，可以发现“握手成功但下载卡住”的情况。显示的耗时仅供参考，不参与选择。
+- 只测试 HTTPS（TCP 443）。生成的配置也包含 HTTP 和 QUIC（HTTP/3）的通用设置，但这两项没有经过测试。
+- 通常需要几分钟，可以随时停止。期间本机其它新建的 HTTPS 连接也会经过正在测试的策略，可能短暂打不开。
+- IP 被封锁、DNS 被篡改时，改变报文没有作用，程序会报告没有有效策略；域名完全无法解析的网站会被跳过并提示。
+- 测试不经过系统代理。开着 VPN 或 TUN 模式的软件时请先关闭，否则结果没有意义。NO_VPN 服务正在运行时需要先卸载或停止。
+
+命令行选项：`--auto[=网站,网站...]`、`--auto-out=文件`（默认 `no_vpn_auto.conf`，已存在则覆盖）、`--auto-rounds=N`（每种策略测几轮，默认 2）。
 
 ## 图形界面
 
 双击 `no_vpn_gui.exe`：
 
+- 在“测试网站”里填入网站，点“自动优选”；找到有效策略后会询问是否载入并启动；
 - 从“预设”里选一个起点，点“载入预设”，参数框里的写法与配置文件完全相同，可以直接修改；
 - “检查参数”只解析参数、显示 profile 与生成的 WinDivert 过滤器；“启动 / 停止”在界面里运行，下方实时显示统计和日志，勾选“详细日志”可看到每个报文的处理过程；
 - “安装为服务”把当前参数保存为程序目录下的 `no_vpn.conf`，并注册为开机自启的 Windows 服务（需要同目录有 `no_vpn.exe`）；“卸载服务”停止并删除它。
@@ -137,8 +169,8 @@ no_vpn.exe --uninstall-service
 
 - 不运行 Lua，`--lua-init`、`--lua-gc`、`--writable` 会被忽略（并给出提示）。依赖 Lua 运行时的动作（`luaexec`、`circular`、`condition` 等）不支持；`tls_client_hello_clone` 的功能由 `fake:clone` 提供。
 - 不支持按 WiFi 名称、网络位置、进程过滤，不支持服务器模式和 `udp2icmp`。
-- 列表文件不支持 gzip 压缩，请先解压。
-- 新增：`--replay-pcap` 离线回放，以及 WinDivert 队列参数 `--wf-queue-*`、`--reasm-timeout`。
+- hostlist 和 ipset 文件可以是 gzip 压缩的；`--hostlist-auto` 的文件需要追加写入，只能用未压缩的文本。
+- 新增：`--auto` 自动优选策略，`--replay-pcap` 离线回放，以及 WinDivert 队列参数 `--wf-queue-*`、`--reasm-timeout`。
 - 新增：`fake` 的 `clone` 参数、QUIC 伪造包自动加密、`rstguard` 动作；不写 `--seed` 时随机种子每次启动不同（winws2 里伪造包的随机化由 Lua 完成）。
 
 ## 常见问题（Windows 11）
@@ -163,7 +195,7 @@ no_vpn --replay-pcap=抓包.pcap --replay-out=结果.pcap --debug=1 \
   --filter-tcp=443 --lua-desync=multidisorder:pos=1,midsld
 ```
 
-输入可以是 Wireshark 保存的 pcap 文件（pcapng 需先转换）。`--replay-local=CIDR` 用来指定本机地址，程序据此判断报文方向。
+输入可以是 pcap 或 pcapng 文件（Wireshark 默认保存的格式）。`--replay-local=CIDR` 用来指定本机地址，程序据此判断报文方向。
 
 ## 从源码构建
 
@@ -183,7 +215,7 @@ cargo xwin build --release --target x86_64-pc-windows-msvc
 
 性能：`cargo run --release -p novpn-core --example bench` 测量引擎本身的吞吐（2 万条连接的握手 + ClientHello 约 140 万包/秒，已建立连接的数据包约 200 万包/秒，单核）。实际瓶颈在 WinDivert 的内核与用户态往返，过滤器只放行关键报文就是为此。
 
-测试：`cargo test --workspace`。
+测试：`cargo test --workspace`。`scripts/e2e-windows.ps1` 在 Windows 上用真实的 WinDivert 和一个模拟 DPI（`fakedpi` 示例）端到端测试自动优选，每次推送由 GitHub Actions 运行。
 
 ## 许可证
 
@@ -201,6 +233,13 @@ NO_VPN 以 [MIT](LICENSE) 许可发布。
 ## 更新记录
 
 新版本在上。每次发布都会在这里写明更新内容。
+
+### 0.5.0（2026-12-23）
+
+- 新增“自动优选”：在你的网络上实测 12 种内置策略，淘汰会影响正常网站的，复测后选出一种。图形界面填入网站点一下即可，命令行用 `--auto`。
+- `--replay-pcap` 可以直接读取 pcapng，不用再转换。
+- `--hostlist`、`--ipset` 等列表文件支持 gzip 压缩。
+- 每次提交都在真实的 Windows 上用 WinDivert 和模拟 DPI 自动测试命令行与图形界面。
 
 ### 0.4.0（2026-12-22）
 

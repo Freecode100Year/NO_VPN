@@ -38,7 +38,7 @@ try {
     $app = Start-Process "$Bin\no_vpn.exe" -ArgumentList "`"@$Out\auto.conf`"", "`"--debug=@$Out\debug.txt`"" -PassThru -NoNewWindow
     Start-Sleep 3
     Check ((Fetch $blocked) -and (Fetch 'example.com')) '用生成的配置可以打开两个网站'
-    foreach ($h in $blocked, $blocked, $blocked, 'example.com', 'example.com') { & curl.exe -s -o NUL --max-time 8 -w "$h %{remote_ip} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}`n" "https://$h/" | Tee-Object -Append "$Out\timing.txt" }
+    foreach ($h in $blocked, $blocked, $blocked, 'example.com', 'example.com') { & curl.exe -s -o NUL --max-time 8 -w "$h %{remote_ip} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}`n" "https://$h/" }
     Stop-Process $app -Force; $app = $null
     }
     if ($Part -ne 'cli') {
