@@ -44,6 +44,7 @@ const ID_UPDATE: usize = 112;
 const ID_LINK: usize = 113;
 const ID_SITES: usize = 114;
 const ID_AUTO: usize = 115;
+const ID_STATUS: usize = 116;
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 
@@ -191,7 +192,7 @@ impl App {
         a.c.install = a.child("BUTTON", "安装为服务", btn, 0, ID_INSTALL);
         a.c.uninstall = a.child("BUTTON", "卸载服务", btn, 0, ID_UNINSTALL);
         a.c.folder = a.child("BUTTON", "打开程序目录", btn, 0, ID_FOLDER);
-        a.c.status = a.child("STATIC", "未运行", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0);
+        a.c.status = a.child("STATIC", "未运行", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_STATUS);
         a.c.svc = a.child("STATIC", "", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0);
         a.c.lbl_log = a.child("STATIC", "日志：", SS_CENTERIMAGE, 0, 0);
         a.c.clear = a.child("BUTTON", "清空日志", btn, 0, ID_CLEAR);
