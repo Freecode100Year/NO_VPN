@@ -17,6 +17,7 @@ fn main() {
     let filter = "outbound and !loopback and tcp.DstPort == 443 and tcp.PayloadLength > 0";
     let q = QueueParams { length: None, time_ms: None, size: None };
     let mut d = Divert::open(std::path::Path::new(dir), filter, -1000, q, quit).unwrap_or_else(|e| panic!("{e}"));
+    let t0 = std::time::Instant::now();
     println!("ready");
     while !quit.load(Ordering::Relaxed) {
         if !matches!(d.recv().unwrap_or_else(|e| panic!("{e}")), Recv::Batch) {
@@ -25,7 +26,7 @@ fn main() {
         let (buf, addrs) = d.batch();
         for (raw, addr) in split_batch(buf, addrs) {
             match names.iter().find(|n| raw.windows(n.len()).any(|w| w == n.as_bytes())) {
-                Some(n) => println!("drop {n} ({} bytes)", raw.len()),
+                Some(n) => println!("{:.3} drop {n} ({} bytes)", t0.elapsed().as_secs_f32(), raw.len()),
                 None => {
                     let _ = d.send(raw, addr);
                 }

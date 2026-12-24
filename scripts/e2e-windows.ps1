@@ -35,9 +35,10 @@ try {
     Check (Test-Path "$Out\auto.conf") '自动优选生成了配置'
     Get-Content "$Out\auto.conf" -Encoding UTF8 | Write-Host
     Check (-not (Fetch $blocked)) '优选结束后策略已停止'
-    $app = Start-Process "$Bin\no_vpn.exe" -ArgumentList "`"@$Out\auto.conf`"" -PassThru -NoNewWindow
+    $app = Start-Process "$Bin\no_vpn.exe" -ArgumentList "`"@$Out\auto.conf`"", "`"--debug=@$Out\debug.txt`"" -PassThru -NoNewWindow
     Start-Sleep 3
     Check ((Fetch $blocked) -and (Fetch 'example.com')) '用生成的配置可以打开两个网站'
+    foreach ($h in $blocked, $blocked, $blocked, 'example.com', 'example.com') { & curl.exe -s -o NUL --max-time 8 -w "$h %{remote_ip} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}`n" "https://$h/" | Tee-Object -Append "$Out\timing.txt" }
     Stop-Process $app -Force; $app = $null
     }
     if ($Part -ne 'cli') {
