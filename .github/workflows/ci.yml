@@ -33,3 +33,21 @@ jobs:
             THIRD_PARTY_NOTICES.md
             licenses/
             examples/
+
+  # 真实 WinDivert + 模拟 DPI，测试“自动优选”的命令行与图形界面
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --bins --examples
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e
+          path: |
+            e2e-out/*.png
+            e2e-out/*.txt
+            e2e-out/*.conf

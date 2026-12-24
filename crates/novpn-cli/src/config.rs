@@ -7,6 +7,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::auto;
+
 use novpn_core::blob::{BlobSource, parse_blob_arg};
 use novpn_core::conntrack::Timeouts;
 use novpn_core::filter::range::Range;
@@ -44,6 +46,7 @@ macro_rules! opts {
 }
 
 const OPTIONS: &[Opt] = opts![
+    "auto" Optional Global, "auto-out" Required Global, "auto-rounds" Required Global,
     "help" Flag Global, "h" Flag Global, "version" Flag Global, "dry-run" Flag Global, "comment" Optional Global,
     "debug" Optional Global, "ctrack-timeouts" Required Global, "ctrack-disable" Optional Global,
     "reasm-disable" Optional Global, "reasm-timeout" Required Global, "blob" Required Global,
@@ -126,7 +129,16 @@ pub struct Config {
     pub version: bool,
     pub replay: Replay,
     pub service: ServiceOpts,
+    /// `--auto`: search for a working strategy instead of running one.
+    pub auto: Option<AutoOpts>,
     pub notices: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoOpts {
+    pub sites: Vec<String>,
+    pub out: PathBuf,
+    pub rounds: u32,
 }
 
 #[derive(Default)]
@@ -244,11 +256,23 @@ fn tokenize(args: &[String]) -> Result<Vec<(String, Option<String>)>, String> {
     Ok(out)
 }
 
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+/// Limit for unpacked lists, so a damaged or hostile file cannot fill the memory.
+const MAX_UNPACKED: u64 = 256 << 20;
+
+fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::MultiGzDecoder::new(data).take(MAX_UNPACKED + 1).read_to_end(&mut out).map_err(|e| format!("gzip 数据损坏（{e}）"))?;
+    if out.len() as u64 > MAX_UNPACKED {
+        return Err(format!("解压后超过 {} MB", MAX_UNPACKED >> 20));
+    }
+    Ok(out)
+}
+
 fn read_text(path: &str, what: &str) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| format!("{what}：无法读取 '{path}'：{e}"))?;
-    if data.starts_with(&[0x1f, 0x8b]) {
-        return Err(format!("{what}：'{path}' 是 gzip 压缩文件，NO_VPN 只支持未压缩的文本，请先解压"));
-    }
+    let data = if data.starts_with(&GZIP_MAGIC) { gunzip(&data).map_err(|e| format!("{what}：无法解压 '{path}'：{e}"))? } else { data };
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
@@ -361,6 +385,10 @@ fn apply_profile_opt(st: &mut ProfileState, name: &str, val: Option<&str>, strat
                 return Err("每个 profile 只能有一个 --hostlist-auto".into());
             }
             if Path::new(v).exists() {
+                // new names are appended as text, which would damage a gzip file
+                if std::fs::read(v).is_ok_and(|d| d.starts_with(&GZIP_MAGIC)) {
+                    return Err(format!("--hostlist-auto：'{v}' 是 gzip 文件，自动列表需要追加写入，请先解压"));
+                }
                 p.auto_hosts.add_text(&read_text(v, "--hostlist-auto")?);
             }
             p.autohostlist = Some(AutoHostlist { file: v.to_string(), ..AutoHostlist::default() });
@@ -475,6 +503,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         version: false,
         replay: Replay::default(),
         service: ServiceOpts::default(),
+        auto: None,
         notices: Vec::new(),
     };
     // blobs first: actions validate blob references while parsing
@@ -488,6 +517,8 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     let mut profiles: Vec<Profile> = Vec::new();
     let mut st = ProfileState::new(1, None);
     let mut lua_init_noticed = false;
+    let mut auto_out: Option<PathBuf> = None;
+    let mut auto_rounds: Option<u32> = None;
 
     let close = |st: ProfileState, profiles: &mut Vec<Profile>, templates: &mut HashMap<String, Vec<(String, Option<String>)>>| -> Result<(), String> {
         if st.skip {
@@ -527,6 +558,14 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             continue;
         }
         match n.as_str() {
+            "auto" => cfg.auto = Some(AutoOpts { sites: auto::parse_sites(val.unwrap_or(auto::DEFAULT_SITES))?, out: "no_vpn_auto.conf".into(), rounds: auto::DEFAULT_ROUNDS }),
+            "auto-out" => auto_out = Some(PathBuf::from(s)),
+            "auto-rounds" => {
+                auto_rounds = Some(num(n, s)?);
+                if !matches!(auto_rounds, Some(1..=10)) {
+                    return Err("--auto-rounds 范围是 1..10".into());
+                }
+            }
             "help" | "h" => cfg.help = true,
             "version" => cfg.version = true,
             "dry-run" => cfg.dry_run = true,
@@ -620,6 +659,17 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
         p.index = i + 1;
     }
     cfg.strategy.profiles = profiles;
+    match &mut cfg.auto {
+        Some(a) => {
+            if cfg.strategy.profiles.iter().any(|p| !p.instances.is_empty()) {
+                return Err("--auto 会自己选择策略，不能同时写 --lua-desync".into());
+            }
+            a.out = auto_out.unwrap_or_else(|| a.out.clone());
+            a.rounds = auto_rounds.unwrap_or(a.rounds);
+        }
+        None if auto_out.is_some() || auto_rounds.is_some() => return Err("--auto-out 和 --auto-rounds 要和 --auto 一起使用".into()),
+        None => {}
+    }
     Ok(cfg)
 }
 
@@ -675,6 +725,32 @@ mod tests {
         let mut c = parse(&a("--wf-tcp-out=443 --seed=42")).unwrap();
         c.seed_for_live();
         assert_eq!(c.engine.seed, 42);
+    }
+
+    #[test]
+    fn gzip_lists() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("novpn-list-{}.gz", std::process::id()));
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(b"example.com\nexample.org\n").unwrap();
+        let gz = e.finish().unwrap();
+        std::fs::write(&path, &gz).unwrap();
+        let args = |o: &str| vec![format!("--{o}={}", path.display())];
+        assert_eq!(parse(&args("hostlist")).unwrap().strategy.profiles[0].hostlist.len(), 2);
+        assert!(parse(&args("hostlist-auto")).err().unwrap().contains("gzip"));
+        std::fs::write(&path, &gz[..gz.len() - 12]).unwrap();
+        assert!(parse(&args("hostlist")).err().unwrap().contains("解压"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn auto_options() {
+        let c = parse(&a("--auto=a.com,b.com --auto-out=x.conf --auto-rounds=4")).unwrap();
+        assert_eq!(c.auto, Some(AutoOpts { sites: vec!["a.com".into(), "b.com".into()], out: "x.conf".into(), rounds: 4 }));
+        assert!(!parse(&a("--auto")).unwrap().auto.unwrap().sites.is_empty());
+        for bad in ["--auto=x", "--auto-rounds=2", "--auto --auto-rounds=0", "--auto --lua-desync=pass"] {
+            assert!(parse(&a(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

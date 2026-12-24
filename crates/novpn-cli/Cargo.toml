@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 novpn-core.workspace = true
 novpn-win.workspace = true
+flate2 = "1"
 
 [build-dependencies]
 embed-manifest = "1.5"
