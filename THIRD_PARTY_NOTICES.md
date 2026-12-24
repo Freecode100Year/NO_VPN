@@ -30,6 +30,10 @@ Full license text: [licenses/WinDivert-LGPLv3-GPLv2.txt](licenses/WinDivert-LGPL
 
 `aes`, `aes-gcm`, `hkdf`, `sha2` and their dependencies (<https://github.com/RustCrypto>), used to decrypt QUIC Initial packets.
 
+## flate2, miniz_oxide — MIT OR Apache-2.0 (miniz_oxide also Zlib)
+
+`flate2` (<https://github.com/rust-lang/flate2-rs>), `miniz_oxide` and their dependencies, used to read gzip compressed list files.
+
 ## Build time only
 
 - `embed-manifest` (MIT OR Apache-2.0) — embeds the Windows application

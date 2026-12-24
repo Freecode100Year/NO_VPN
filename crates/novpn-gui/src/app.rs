@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
+use novpn_cli::auto::{self, Outcome};
 use novpn_cli::config::{self, Config};
+use novpn_cli::live::Live;
 use novpn_core::replay::{Engine, Event};
 use novpn_win::divert::{Divert, InstanceLock, QueueParams};
 use novpn_win::ffi::{exe_dir, is_elevated, wide};
@@ -24,6 +26,7 @@ use crate::win32::*;
 const SERVICE: &str = "no_vpn";
 const SAVED: &str = "no_vpn_gui.conf";
 const SERVICE_CONF: &str = "no_vpn.conf";
+const SITES: &str = "no_vpn_gui.sites";
 const LOG_MAX: i32 = 400_000;
 
 const ID_PRESET: usize = 101;
@@ -39,6 +42,9 @@ const ID_FOLDER: usize = 110;
 const ID_CLEAR: usize = 111;
 const ID_UPDATE: usize = 112;
 const ID_LINK: usize = 113;
+const ID_SITES: usize = 114;
+const ID_AUTO: usize = 115;
+const ID_STATUS: usize = 116;
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 
@@ -59,6 +65,9 @@ struct Controls {
     lbl_preset: HWND,
     preset: HWND,
     load: HWND,
+    lbl_sites: HWND,
+    sites: HWND,
+    auto: HWND,
     lbl_config: HWND,
     config: HWND,
     start: HWND,
@@ -89,6 +98,10 @@ struct App {
     font: isize,
     c: Controls,
     worker: Option<JoinHandle<Result<Stats, String>>>,
+    /// 正在进行的自动优选。
+    auto: Option<JoinHandle<Result<Outcome, String>>>,
+    /// 优选出的配置（策略名、配置、结果），等 App 借用结束再询问是否载入。
+    ask_auto: Option<(String, String, String)>,
     shared: Arc<Shared>,
     ticks: u32,
     svc_state: Option<SvcState>,
@@ -161,12 +174,15 @@ impl App {
 
     fn create(hwnd: HWND) -> App {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-        let mut a = App { hwnd, dpi, font: Self::make_font(dpi), c: Controls::default(), worker: None, shared: Arc::default(), ticks: 0, svc_state: None, upd: None, ask_update: None, upd_manual: false };
+        let mut a = App { hwnd, dpi, font: Self::make_font(dpi), c: Controls::default(), worker: None, auto: None, ask_auto: None, shared: Arc::default(), ticks: 0, svc_state: None, upd: None, ask_update: None, upd_manual: false };
         let btn = WS_TABSTOP;
         let multi = WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL;
         a.c.lbl_preset = a.child("STATIC", "预设：", SS_CENTERIMAGE, 0, 0);
         a.c.preset = a.child("COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, 0, ID_PRESET);
         a.c.load = a.child("BUTTON", "载入预设", btn, 0, ID_LOAD);
+        a.c.lbl_sites = a.child("STATIC", "测试网站：", SS_CENTERIMAGE, 0, 0);
+        a.c.sites = a.child("EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ID_SITES);
+        a.c.auto = a.child("BUTTON", "自动优选", btn, 0, ID_AUTO);
         a.c.lbl_config = a.child("STATIC", "参数：与命令行或配置文件的写法相同，# 开头的行是注释。相对路径以程序所在目录为准。", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0);
         a.c.config = a.child("EDIT", "", multi | WS_HSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN, WS_EX_CLIENTEDGE, ID_CONFIG);
         a.c.start = a.child("BUTTON", "启动", btn, 0, ID_START);
@@ -176,7 +192,7 @@ impl App {
         a.c.install = a.child("BUTTON", "安装为服务", btn, 0, ID_INSTALL);
         a.c.uninstall = a.child("BUTTON", "卸载服务", btn, 0, ID_UNINSTALL);
         a.c.folder = a.child("BUTTON", "打开程序目录", btn, 0, ID_FOLDER);
-        a.c.status = a.child("STATIC", "未运行", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0);
+        a.c.status = a.child("STATIC", "未运行", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, ID_STATUS);
         a.c.svc = a.child("STATIC", "", SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0);
         a.c.lbl_log = a.child("STATIC", "日志：", SS_CENTERIMAGE, 0, 0);
         a.c.clear = a.child("BUTTON", "清空日志", btn, 0, ID_CLEAR);
@@ -195,6 +211,8 @@ impl App {
         unsafe { SendMessageW(a.c.preset, CB_SETCURSEL, 0, 0) };
         let text = std::fs::read_to_string(saved_path()).unwrap_or_else(|_| PRESETS[0].text.to_string());
         set_text(a.c.config, &to_crlf(&text));
+        let sites = std::fs::read_to_string(exe_dir().join(SITES)).unwrap_or_default();
+        set_text(a.c.sites, if sites.trim().is_empty() { auto::DEFAULT_SITES } else { sites.trim() });
         unsafe { SetWindowPos(hwnd, 0, 0, 0, a.scale(980), a.scale(740), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
         a.layout();
         a.set_running(false);
@@ -225,6 +243,10 @@ impl App {
         mv(self.c.preset, m + s(56), y + s(2), (w - 2 * m - s(56) - bw - gap).min(s(420)), s(300));
         let px = m + s(56) + (w - 2 * m - s(56) - bw - gap).min(s(420)) + gap;
         mv(self.c.load, px, y, bw, row);
+        y += row + s(6);
+        mv(self.c.lbl_sites, m, y, s(76), row);
+        mv(self.c.sites, m + s(76), y + s(2), w - 2 * m - s(76) - bw - gap, s(26));
+        mv(self.c.auto, w - m - bw, y, bw, row);
         y += row + s(6);
         mv(self.c.lbl_config, m, y, w - 2 * m, s(24));
         y += s(26);
@@ -264,7 +286,7 @@ impl App {
         let old = self.font;
         self.font = Self::make_font(self.dpi);
         let c = &self.c;
-        for h in [c.lbl_preset, c.preset, c.load, c.lbl_config, c.config, c.start, c.stop, c.check, c.verbose, c.install, c.uninstall, c.folder, c.status, c.svc, c.lbl_log, c.clear, c.log, c.link, c.version, c.update] {
+        for h in [c.lbl_preset, c.preset, c.load, c.lbl_sites, c.sites, c.auto, c.lbl_config, c.config, c.start, c.stop, c.check, c.verbose, c.install, c.uninstall, c.folder, c.status, c.svc, c.lbl_log, c.clear, c.log, c.link, c.version, c.update] {
             unsafe { SendMessageW(h, WM_SETFONT, self.font as usize, 1) };
         }
         unsafe {
@@ -308,6 +330,9 @@ impl App {
         if cfg.service.install.is_some() || cfg.service.uninstall.is_some() || cfg.service.run {
             return Err("请用界面上的“安装为服务 / 卸载服务”按钮，不要在参数里写 --install-service".into());
         }
+        if cfg.auto.is_some() {
+            return Err("请用界面上的“自动优选”按钮，不要在参数里写 --auto".into());
+        }
         if cfg.replay.input.is_some() {
             return Err("界面不支持 --replay-pcap，请使用命令行版本 no_vpn.exe".into());
         }
@@ -320,7 +345,7 @@ impl App {
     }
 
     fn running(&self) -> bool {
-        self.worker.is_some()
+        self.worker.is_some() || self.auto.is_some()
     }
 
     fn set_running(&self, on: bool) {
@@ -328,6 +353,7 @@ impl App {
         enable(self.c.stop, on);
         enable(self.c.check, !on);
         enable(self.c.load, !on);
+        enable(self.c.auto, !on);
         enable(self.c.verbose, !on);
         unsafe { SendMessageW(self.c.config, EM_SETREADONLY, usize::from(on), 0) };
     }
@@ -360,7 +386,69 @@ impl App {
         None
     }
 
+    /// 逐个测试内置策略。
+    fn start_auto(&mut self) -> Popup {
+        if self.running() {
+            return None;
+        }
+        let text = get_text(self.c.sites);
+        let sites = match auto::parse_sites(&text) {
+            Ok(s) => s,
+            Err(e) => return Some((e, MB_ICONERROR)),
+        };
+        let _ = std::fs::write(exe_dir().join(SITES), text.trim());
+        QUIT.store(false, Ordering::SeqCst);
+        *self.shared.stats.lock().unwrap() = None;
+        let sh = self.shared.clone();
+        self.auto = Some(std::thread::spawn(move || {
+            let mut lab = Live::new(&QUIT)?;
+            auto::search(&mut lab, &sites, auto::DEFAULT_ROUNDS, &mut |l| sh.log(l))
+        }));
+        self.set_running(true);
+        set_text(self.c.status, "正在自动优选，通常需要几分钟。点“停止”可取消");
+        None
+    }
+
+    fn auto_finished(&mut self, r: Result<Outcome, String>) -> Popup {
+        self.set_running(false);
+        let (status, popup) = match r {
+            Ok(Outcome::NotNeeded) => ("自动优选完成：不需要策略", Some(("这些网站不使用策略也能正常打开，不需要 NO_VPN。\n如果有打不开的网站，请把它填到“测试网站”里再试。".to_string(), MB_ICONINFORMATION))),
+            Ok(Outcome::NothingWorks) => ("自动优选完成：没有找到有效的策略", Some(("内置策略都不能稳定打开受阻的网站。\n原因可能是 IP 被封锁或 DNS 结果被篡改，这些情况改变报文没有作用。".to_string(), MB_ICONINFORMATION))),
+            Ok(Outcome::Found { name, conf, summary }) => {
+                self.append_log(&format!("自动优选选出：{name}\n{summary}"));
+                self.ask_auto = Some((name.to_string(), conf, summary));
+                ("自动优选完成", None)
+            }
+            Err(_) if QUIT.load(Ordering::SeqCst) => ("自动优选已取消", None),
+            Err(e) => {
+                self.append_log(&format!("自动优选失败：{e}"));
+                ("自动优选失败，详见日志", Some((format!("自动优选失败：\n{e}"), MB_ICONERROR)))
+            }
+        };
+        self.append_log(status);
+        set_text(self.c.status, status);
+        popup
+    }
+
+    /// “停止”按钮。自动优选要等当前一轮网络请求结束，不在界面线程里等待。
+    fn stop_clicked(&mut self) {
+        if self.auto.is_some() {
+            QUIT.store(true, Ordering::SeqCst);
+            enable(self.c.stop, false);
+            set_text(self.c.status, "正在取消自动优选……");
+        } else {
+            self.stop();
+        }
+    }
+
     fn stop(&mut self) {
+        if let Some(h) = self.auto.take() {
+            QUIT.store(true, Ordering::SeqCst);
+            let r = h.join().unwrap_or_else(|_| Err("工作线程异常退出".into()));
+            self.drain_logs();
+            self.auto_finished(r);
+            self.ask_auto = None;
+        }
         if let Some(w) = self.worker.take() {
             QUIT.store(true, Ordering::SeqCst);
             let r = w.join().unwrap_or_else(|_| Err("工作线程异常退出".into()));
@@ -401,6 +489,10 @@ impl App {
             let r = w.join().unwrap_or_else(|_| Err("工作线程异常退出".into()));
             self.drain_logs();
             popup = self.finished(r);
+        } else if self.auto.as_ref().is_some_and(|h| h.is_finished()) {
+            let r = self.auto.take().unwrap().join().unwrap_or_else(|_| Err("工作线程异常退出".into()));
+            self.drain_logs();
+            popup = self.auto_finished(r);
         } else if self.running() {
             if let Some(st) = *self.shared.stats.lock().unwrap() {
                 set_text(self.c.status, &format!("运行中 · {}", stats_text(&st)));
@@ -616,7 +708,8 @@ impl App {
         }
         match id {
             ID_START => return self.start(),
-            ID_STOP => self.stop(),
+            ID_STOP => self.stop_clicked(),
+            ID_AUTO => return self.start_auto(),
             ID_CHECK => self.check(),
             ID_LOAD => self.load_preset(),
             ID_INSTALL => return self.install(),
@@ -701,6 +794,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_TIMER => {
             let p = with_app(|a| a.timer()).flatten();
             show(hwnd, p);
+            if let Some((name, conf, summary)) = with_app(|a| a.ask_auto.take()).flatten() {
+                let q = format!("找到有效的策略：{name}\n\n{summary}\n\n载入到参数框并启动吗？参数框里现在的内容会被替换。");
+                if message_box(hwnd, &q, MB_YESNO | MB_ICONQUESTION) == IDYES {
+                    let p = with_app(|a| {
+                        set_text(a.c.config, &to_crlf(&conf));
+                        a.start()
+                    })
+                    .flatten();
+                    show(hwnd, p);
+                }
+            }
             if let Some(rel) = with_app(|a| a.ask_update.take()).flatten() {
                 let q = format!(
                     "发现新版本 {}（当前 {CURRENT}）。\n\n「是 / Yes」：下载并自动更新。会先停止界面里正在运行的实例，替换程序文件，重启已安装的服务，然后重新打开界面。\n「否 / No」：打开发布页查看更新内容。\n「取消 / Cancel」：暂不更新。",
@@ -727,6 +831,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_CLOSE => {
             with_app(|a| {
+                // 进程退出会关闭 WinDivert 句柄，不必等优选的网络请求结束
+                if a.auto.take().is_some() {
+                    QUIT.store(true, Ordering::SeqCst);
+                }
                 a.stop();
                 a.save_text();
             });

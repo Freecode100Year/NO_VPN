@@ -28,6 +28,10 @@ const HELP: &str = r#"NO_VPN —— Windows 报文级 DPI 对抗工具（基于 
 通用：
   --help                    显示本帮助
   --version                 显示版本
+  --auto[=网站,网站...]     自动优选：依次测试内置策略，找出能打开这些网站的一种，写入配置文件
+                            （只测试 HTTPS；测试期间会短暂影响本机其它 HTTPS 连接）
+  --auto-out=文件           自动优选结果的保存位置，默认 no_vpn_auto.conf（已存在则覆盖）
+  --auto-rounds=N           每种策略测试几轮（1-10，默认 2）
   --dry-run                 只检查参数，不启动捕获
   --install-service[=服务名]  把本次的其余参数安装为开机自启的 Windows 服务（默认名 no_vpn）
                             并立即启动；日志写到 no_vpn.exe 同目录的 服务名-service.log
@@ -233,6 +237,27 @@ fn run_capture(mut cfg: Config, filter: String, log: Logger, quit: &'static std:
 }
 
 #[cfg(windows)]
+fn run_auto(a: &config::AutoOpts) -> Result<(), String> {
+    use novpn_cli::auto::{Outcome, search};
+    let cancel = novpn_win::divert::install_ctrl_handler();
+    let mut lab = novpn_cli::live::Live::new(cancel)?;
+    match search(&mut lab, &a.sites, a.rounds, &mut |l| println!("{l}"))? {
+        Outcome::NotNeeded => println!("这些网站不使用策略也能正常打开，不需要 NO_VPN。没有生成配置文件。"),
+        Outcome::NothingWorks => return Err("内置策略都不能稳定打开受阻的网站。原因可能是 IP 被封锁或 DNS 结果被篡改，这些情况改变报文没有作用".into()),
+        Outcome::Found { name, conf, summary } => {
+            std::fs::write(&a.out, conf).map_err(|e| format!("无法写入 {}：{e}", a.out.display()))?;
+            println!("\n选出的策略：{name}\n{summary}\n已保存到 {0}。启动：no_vpn @{0}", a.out.display());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_auto(_a: &config::AutoOpts) -> Result<(), String> {
+    Err("--auto 需要实际收发报文，只能在 Windows 上使用。".into())
+}
+
+#[cfg(windows)]
 fn service_log_path(name: &str) -> std::path::PathBuf {
     novpn_win::ffi::exe_dir().join(format!("{name}-service.log"))
 }
@@ -319,11 +344,14 @@ fn real_main() -> Result<(), String> {
     for n in &cfg.notices {
         log.info(&format!("提示：{n}"));
     }
-    if cfg.strategy.profiles.iter().all(|p| p.instances.is_empty()) {
+    if cfg.auto.is_none() && cfg.strategy.profiles.iter().all(|p| p.instances.is_empty()) {
         log.info("提示：没有任何 --lua-desync 动作，所有流量将原样放行");
     }
     if cfg.replay.input.is_some() {
         return run_replay(cfg, &mut log);
+    }
+    if let Some(a) = &cfg.auto {
+        return run_auto(a);
     }
     let filter = cfg.wf.build()?;
     log.line(&format!("WinDivert 过滤器：\n{filter}"));
