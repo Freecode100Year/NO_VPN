@@ -135,14 +135,13 @@ impl MultiSplit {
             let end = pos.get(i).copied().unwrap_or(data.len());
             let mut part = data[start..end].to_vec();
             let mut ovl = 0;
-            if i == 0 {
-                if let SeqOvl::Num(n) = self.seqovl {
+            if i == 0
+                && let SeqOvl::Num(n) = self.seqovl {
                     ovl = n;
                     let mut p = self.c.seqovl_prefix(n);
                     p.extend_from_slice(&part);
                     part = p;
                 }
-            }
             d.dlog(|| format!("multisplit：第 {} 段 {}-{}，长度 {}，seqovl={}", i + 1, start, end - 1, part.len(), ovl));
             if !send_payload_segmented(d, &part, start as i64 - ovl as i64, &self.c.opts) {
                 return false;
@@ -167,8 +166,8 @@ impl MultiSplit {
             let end = pos.get(i).copied().unwrap_or(data.len());
             let mut part = data[start..end].to_vec();
             let mut ovl = 0;
-            if i == 1 {
-                if let Some(s) = seqovl.filter(|&s| s > 0) {
+            if i == 1
+                && let Some(s) = seqovl.filter(|&s| s > 0) {
                     if s >= pos[0] {
                         d.dlog(|| format!("multidisorder：{s} 不小于第一个切分位置 {}，取消 seqovl", pos[0]));
                     } else {
@@ -178,7 +177,6 @@ impl MultiSplit {
                         part = p;
                     }
                 }
-            }
             d.dlog(|| format!("multidisorder：第 {} 段 {}-{}，长度 {}，seqovl={}", i + 1, start, end - 1, part.len(), ovl));
             if !send_payload_segmented(d, &part, start as i64 - ovl as i64, &self.c.opts) {
                 return false;

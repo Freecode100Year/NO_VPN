@@ -124,11 +124,10 @@ pub fn run<I: PacketIo>(io: &mut I, engine: &mut Engine, quit: &AtomicBool, hook
         }
         let before = last_tick;
         tick(engine, io, &mut st, &last_addr, log, event, &mut last_tick);
-        if last_tick != before {
-            if let Some(f) = stats.as_mut() {
+        if last_tick != before
+            && let Some(f) = stats.as_mut() {
                 f(&st);
             }
-        }
     }
     // release held packets before exit
     let o = engine.tick(u64::MAX / 2);

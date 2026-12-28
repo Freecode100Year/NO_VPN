@@ -54,11 +54,10 @@ impl Fake {
                 None => FakeSrc::Off,
             }
         };
-        if let (Some(m), FakeSrc::Blob(b)) = (&tls_mod, &src) {
-            if !m.is_empty() && !tls::is_client_hello(b, false) {
+        if let (Some(m), FakeSrc::Blob(b)) = (&tls_mod, &src)
+            && !m.is_empty() && !tls::is_client_hello(b, false) {
                 return Err("fake：使用 tls_mod 时，blob 必须是有效的 TLS ClientHello".into());
             }
-        }
         Ok(Fake { dir: Dir::parse(a, Dir::Out)?, payload: payload_arg(a, PayloadSet::KNOWN)?, src, tls_mod, opts: SendOpts::parse(a, blobs)? })
     }
 }

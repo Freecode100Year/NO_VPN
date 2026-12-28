@@ -21,7 +21,7 @@ Windows 上的报文级 DPI 对抗工具。它不是 VPN，也不是代理：程
 - 项目地址：<https://github.com/Freecode100Year/NO_VPN>
 - 下载：<https://github.com/Freecode100Year/NO_VPN/releases>（每次更新的内容见文末的[更新记录](#更新记录)）
 
-> **状态**：0.5.0，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
+> **状态**：0.5.1，开发早期。核心逻辑有单元测试和离线回放覆盖，命令行版本、服务和图形界面都已在 Windows 11 Pro 25H2 上实际运行测试（见 [docs/windows-test.md](docs/windows-test.md)）。欢迎在更多 Windows 10/11 x64 环境中试用并反馈。
 
 ## 下载与准备
 
@@ -233,6 +233,15 @@ NO_VPN 以 [MIT](LICENSE) 许可发布。
 ## 更新记录
 
 新版本在上。每次发布都会在这里写明更新内容。
+
+### 0.5.1（2026-12-27）
+
+日常维护，功能和用法不变。
+
+- 修复依赖 ctutils 的已知安全问题 RUSTSEC-2026-0385（AES-GCM 中的比较不是常量时间）。NO_VPN 只用它解密 QUIC 握手包，这部分密钥本来就是公开的，实际影响很小。
+- 依赖更新：aes 0.9.4、sha2 0.11.3、flate2 1.2.0 等。编译所需的最低 Rust 版本从 1.85 提高到 1.89。
+- 按新版 Rust 的建议精简了部分代码写法，逻辑不变。
+- 自动测试使用的 GitHub Actions 组件升级到最新版。
 
 ### 0.5.0（2026-12-23）
 

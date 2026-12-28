@@ -609,7 +609,7 @@ impl Packet {
     /// fragmenter. `next2` overrides the IPv6 fragment header "next" of the
     /// second fragment. Returns `None` if the packet is too short.
     pub fn build_ipfrag2(&self, opts: &BuildOpts, pos: usize, ident: u32, next2: Option<u8>) -> Result<Option<[Vec<u8>; 2]>, Error> {
-        if pos % 8 != 0 || pos == 0 {
+        if !pos.is_multiple_of(8) || pos == 0 {
             return Err(Error("ipfrag 分片位置必须是 8 的正整数倍"));
         }
         let l4 = self.build_l4(opts)?;

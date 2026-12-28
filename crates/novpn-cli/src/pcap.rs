@@ -96,7 +96,7 @@ fn read_pcapng(buf: &[u8]) -> Result<Vec<PcapPacket>, String> {
             ifs.clear();
         }
         let len = u32_at(buf, off + 4, le) as usize;
-        if len < 12 || len % 4 != 0 {
+        if len < 12 || !len.is_multiple_of(4) {
             return Err("pcapng 文件损坏：无效的块长度".into());
         }
         if len > buf.len() - off {

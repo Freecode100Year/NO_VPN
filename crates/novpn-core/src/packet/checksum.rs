@@ -2,11 +2,11 @@
 
 /// Add `data` to a running 16-bit one's complement accumulator.
 pub fn accumulate(data: &[u8], mut acc: u64) -> u64 {
-    let mut chunks = data.chunks_exact(2);
-    for c in &mut chunks {
-        acc += u64::from(u16::from_be_bytes([c[0], c[1]]));
+    let (pairs, rest) = data.as_chunks::<2>();
+    for c in pairs {
+        acc += u64::from(u16::from_be_bytes(*c));
     }
-    if let [b] = chunks.remainder() {
+    if let [b] = rest {
         acc += u64::from(*b) << 8;
     }
     acc

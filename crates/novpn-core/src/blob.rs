@@ -48,7 +48,7 @@ pub fn valid_name(n: &str) -> bool {
 
 pub fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
     let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err(format!("十六进制字符串长度必须是偶数：'{s}'"));
     }
     (0..s.len())

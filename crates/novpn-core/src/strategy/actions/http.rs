@@ -27,15 +27,14 @@ fn find_header(p: &[u8], name: &[u8]) -> Option<(usize, usize, usize, usize)> {
         if le == i {
             break; // end of headers
         }
-        if let Some(c) = p[i..le].iter().position(|&c| c == b':') {
-            if p[i..i + c].eq_ignore_ascii_case(name) {
+        if let Some(c) = p[i..le].iter().position(|&c| c == b':')
+            && p[i..i + c].eq_ignore_ascii_case(name) {
                 let mut vs = i + c + 1;
                 while vs < le && (p[vs] == b' ' || p[vs] == b'\t') {
                     vs += 1;
                 }
                 return Some((i, i + c, vs, le));
             }
-        }
         i = line_end + 1;
     }
     None

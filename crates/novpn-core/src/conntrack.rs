@@ -368,11 +368,10 @@ impl FlowTable {
         let dead: Vec<FlowKey> = self.map.iter().filter(|(_, f)| self.expired(f, now)).map(|(k, _)| *k).collect();
         let mut out = Vec::new();
         for k in dead {
-            if let Some(f) = self.map.remove(&k) {
-                if f.reasm.is_some() {
+            if let Some(f) = self.map.remove(&k)
+                && f.reasm.is_some() {
                     out.push(f);
                 }
-            }
         }
         out
     }

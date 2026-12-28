@@ -34,25 +34,22 @@ pub fn apply_fooling(d: &mut Dissect, pkt: &mut Packet, f: &Fooling) {
         if f.tcp_nop_del {
             t.options.retain(|o| o.kind != TCP_KIND_NOOP);
         }
-        if let Some(v) = f.tcp_ts {
-            if let Some(i) = t.find_option(TCP_KIND_TS).filter(|&i| t.options[i].data.len() == 8) {
+        if let Some(v) = f.tcp_ts
+            && let Some(i) = t.find_option(TCP_KIND_TS).filter(|&i| t.options[i].data.len() == 8) {
                 let o = &mut t.options[i].data;
                 let ts = u32::from_be_bytes([o[0], o[1], o[2], o[3]]).wrapping_add(v as u32);
                 o[..4].copy_from_slice(&ts.to_be_bytes());
             }
-        }
-        if let Some(md5) = &f.tcp_md5 {
-            if t.find_option(TCP_KIND_MD5).is_none() {
+        if let Some(md5) = &f.tcp_md5
+            && t.find_option(TCP_KIND_MD5).is_none() {
                 let data = md5.clone().unwrap_or_else(|| d.rng.bytes(16));
                 t.options.push(TcpOpt { kind: TCP_KIND_MD5, data });
             }
-        }
-        if f.tcp_ts_up {
-            if let Some(i) = t.find_option(TCP_KIND_TS).filter(|&i| i > 0) {
+        if f.tcp_ts_up
+            && let Some(i) = t.find_option(TCP_KIND_TS).filter(|&i| i > 0) {
                 let o = t.options.remove(i);
                 t.options.insert(0, o);
             }
-        }
     }
     let ttl_v4 = f.ip_autottl.as_ref().and_then(|a| autottl(d, a)).or(f.ip_ttl);
     let ttl_v6 = f.ip6_autottl.as_ref().and_then(|a| autottl(d, a)).or(f.ip6_ttl);

@@ -3,10 +3,10 @@ resolver = "3"
 members = ["crates/novpn-core", "crates/novpn-win", "crates/novpn-cli", "crates/novpn-gui"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 license = "MIT"
-rust-version = "1.85"
+rust-version = "1.89"
 authors = ["NO_VPN contributors"]
 
 [workspace.dependencies]

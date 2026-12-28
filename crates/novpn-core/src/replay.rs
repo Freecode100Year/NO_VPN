@@ -125,11 +125,10 @@ fn select_profile(s: &Strategy, m: &MatchFacts) -> Option<usize> {
             L3Filter::V6 if !m.v6 => continue,
             _ => {}
         }
-        if let Some(l7) = &p.l7 {
-            if !l7.matches(m.l7proto) {
+        if let Some(l7) = &p.l7
+            && !l7.matches(m.l7proto) {
                 continue;
             }
-        }
         let port_ok = match m.proto {
             IPPROTO_TCP => p.tcp.matches(m.port),
             IPPROTO_UDP => p.udp.matches(m.port),
@@ -154,11 +153,10 @@ fn select_profile(s: &Strategy, m: &MatchFacts) -> Option<usize> {
         if !lists {
             return Some(i);
         }
-        if let Some(h) = m.hostname {
-            if hostlist_ok(p, h) {
+        if let Some(h) = m.hostname
+            && hostlist_ok(p, h) {
                 return Some(i);
             }
-        }
     }
     None
 }
@@ -295,8 +293,8 @@ impl Engine {
         }
         // start a reassembly
         let flow = self.flows.get_mut(&key).expect("flow");
-        if !from_server && reasm_cfg.0 && !flow.reasm_done && l7 == L7Payload::TlsClientHello {
-            if let Some(t) = pkt.tcp() {
+        if !from_server && reasm_cfg.0 && !flow.reasm_done && l7 == L7Payload::TlsClientHello
+            && let Some(t) = pkt.tcp() {
                 let need = tls::record_len(&pkt.payload);
                 if pkt.payload.len() < need && need <= reasm_cfg.1 {
                     let next_seq = t.seq.wrapping_add(pkt.payload.len() as u32);
@@ -312,7 +310,6 @@ impl Engine {
                     return;
                 }
             }
-        }
         if !from_server && reasm_cfg.2 && !flow.reasm_done && l7 == L7Payload::QuicInitial && pkt.udp().is_some() {
             flow.reasm_done = true;
             let mut asm = crate::proto::quic::CryptoAsm::default();
@@ -358,12 +355,11 @@ impl Engine {
     fn flow_update(&mut self, key: FlowKey, from_server: bool, pkt: &Packet, l7: L7Payload, host: Option<String>, meta: Meta, o: &mut Output) -> Option<usize> {
         let flow = self.flows.get_mut(&key)?;
         let mut reselect = !flow.profile_selected;
-        if flow.l7proto == L7Proto::Unknown {
-            if let Some(p) = proto::proto_of(l7) {
+        if flow.l7proto == L7Proto::Unknown
+            && let Some(p) = proto::proto_of(l7) {
                 flow.l7proto = p;
                 reselect = true;
             }
-        }
         if flow.hostname.is_none() && host.is_some() {
             flow.hostname = host;
             reselect = true;
@@ -480,12 +476,11 @@ impl Engine {
                 flow.auto.finalized = true;
             }
         }
-        if let Some(r) = rst_to_client {
-            if let Ok(b) = r.build(&BuildOpts::default()) {
+        if let Some(r) = rst_to_client
+            && let Ok(b) = r.build(&BuildOpts::default()) {
                 self.dlog(o, || format!("自动列表：{host}：向重传方发送 RST"));
                 o.out.push(Out::Send { data: b, outbound: false, ifidx: meta.ifidx, subifidx: meta.subifidx });
             }
-        }
         match res {
             R::None => {}
             R::Success => {

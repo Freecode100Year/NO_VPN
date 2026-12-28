@@ -83,11 +83,10 @@ impl HostList {
         let mut cur: &str = &host;
         let mut first = true;
         loop {
-            if let Some(e) = self.map.get(cur) {
-                if first || !e.exact_only {
+            if let Some(e) = self.map.get(cur)
+                && (first || !e.exact_only) {
                     return Some(!e.exempt);
                 }
-            }
             first = false;
             cur = &cur[cur.find('.')? + 1..];
         }

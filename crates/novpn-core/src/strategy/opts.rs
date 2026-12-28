@@ -130,7 +130,7 @@ fn opt_hex(a: &Args, k: &str, need_mod: usize, base: usize) -> Result<Option<Opt
         Some("") => Ok(Some(None)),
         Some(v) => {
             let b = parse_hex(v).map_err(|e| format!("{k}: {e}"))?;
-            if b.len() < base || (b.len() - base) % need_mod != 0 {
+            if b.len() < base || !(b.len() - base).is_multiple_of(need_mod) {
                 return Err(format!("{k}：数据长度必须是 {base}+N*{need_mod}"));
             }
             Ok(Some(Some(b)))

@@ -196,11 +196,10 @@ fn run_replay(cfg: Config, log: &mut Logger) -> Result<(), String> {
         &pkts,
         &dir,
         |ts, d, _| {
-            if let Some(w) = writer.as_mut() {
-                if let Err(e) = w.write(ts, d) {
+            if let Some(w) = writer.as_mut()
+                && let Err(e) = w.write(ts, d) {
                     werr.get_or_insert(e);
                 }
-            }
         },
         |l| log.line(l),
     );

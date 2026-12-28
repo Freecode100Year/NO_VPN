@@ -31,8 +31,8 @@ impl Rewrite {
             t.win = w;
             changed = true;
         }
-        if let Some(s) = self.scale {
-            if let Some(i) = t.find_option(TCP_KIND_SCALE).filter(|&i| t.options[i].data.len() == 1) {
+        if let Some(s) = self.scale
+            && let Some(i) = t.find_option(TCP_KIND_SCALE).filter(|&i| t.options[i].data.len() == 1) {
                 let old = t.options[i].data[0];
                 if s < old {
                     t.options[i].data[0] = s;
@@ -41,7 +41,6 @@ impl Rewrite {
                     d.dlog(|| "wsize：不增大窗口缩放因子".into());
                 }
             }
-        }
         changed
     }
 }
