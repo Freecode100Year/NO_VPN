@@ -1,5 +1,11 @@
 # NO_VPN
 
+## 📱 安卓版下载（免直连突破 DPI 封锁，不走代理）
+
+- 免 root 版（推荐大多数人，点一下授权即可）：[NoVpn-android-universal.apk](https://github.com/Freecode100Year/NO_VPN/releases/download/android-v0.1.0/NoVpn-0.1.0-android-universal.apk)
+- root 版（已 root 手机，还原度最高）：[NoVpnRoot-android-universal.apk](https://github.com/Freecode100Year/NO_VPN/releases/download/android-v0.1.0/NoVpnRoot-0.1.0-android-universal.apk)
+- 全部版本与更新：[Releases 页面](https://github.com/Freecode100Year/NO_VPN/releases) · 说明见 [android-vpn/](android-vpn/)（免 root）和 [android-root/apk/](android-root/apk/)（root）
+
 ![NO_VPN 图形界面：自动优选完成，正在用选出的策略运行](docs/images/gui-running.png)
 
 <p>
